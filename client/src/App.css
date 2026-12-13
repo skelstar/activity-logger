@@ -235,6 +235,35 @@
 .activity-row.is-loading { opacity: .5; }
 .activity-row > :only-child { grid-column: 1 / -1; }
 .map-card { display: flex; flex-direction: column; min-width: 0; }
+.route-map-wrap {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+/* Sized and styled to match Leaflet's zoom control in the opposite corner */
+.map-size-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 1;
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: #fff;
+  color: var(--text);
+  border: 2px solid rgba(0,0,0,.2);
+  border-radius: 4px;
+  background-clip: padding-box;
+  cursor: pointer;
+}
+.map-size-btn:hover { background-color: #f4f4f4; }
+.map-size-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* Expanded: 50% taller, and full width with the splits pushed underneath */
+.activity-row.map-expanded .route-map { min-height: 390px; }
 .route-map {
   flex: 1;
   min-height: 260px;
@@ -245,6 +274,8 @@
 @media (min-width: 700px) {
   .activity-row { grid-template-columns: 1fr 1fr; align-items: stretch; }
   .route-map { min-height: 320px; }
+  .activity-row.map-expanded { grid-template-columns: 1fr; }
+  .activity-row.map-expanded .route-map { min-height: 480px; }
 }
 
 .splits-title { font-size: 1rem; margin-bottom: .5rem; }
