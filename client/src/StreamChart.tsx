@@ -13,12 +13,16 @@ interface Props {
   invertY?: boolean            // true: smaller values at the top (pace: faster is up)
   formatX: (x: number) => string
   formatY: (y: number) => string
+  peak?: { index: number; label: string }   // a sample to mark and label, e.g. max HR
   hoverIndex: number | null
   onHover: (i: number | null) => void
 }
 
 const HEIGHT = 170
-const M = { top: 10, right: 12, bottom: 24, left: 44 }
+const MARGIN = { top: 10, right: 12, bottom: 24, left: 44 }
+// Extra room above the plot for a peak label, which sits near the top
+const PEAK_HEADROOM = 16
+const PEAK_LABEL_HALF = 40   // approx half a label's width, to keep it inside the chart
 
 /**
  * One single-series line chart. Several share an x-axis and a hover index, so
@@ -37,8 +41,10 @@ export function StreamChart(p: Props) {
     return () => ro.disconnect()
   }, [])
 
+  const M = p.peak ? { ...MARGIN, top: MARGIN.top + PEAK_HEADROOM } : MARGIN
+  const height = HEIGHT + (p.peak ? PEAK_HEADROOM : 0)
   const plotW = Math.max(0, width - M.left - M.right)
-  const plotH = HEIGHT - M.top - M.bottom
+  const plotH = height - M.top - M.bottom
   const [x0, x1] = p.xDomain
   const y0 = p.yTicks[0]
   const y1 = p.yTicks[p.yTicks.length - 1]
@@ -77,7 +83,7 @@ export function StreamChart(p: Props) {
     return { path: d, colY }
     // sx/sy derive from these values
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.xs, p.ys, plotW, x0, x1, y0, y1, p.invertY])
+  }, [p.xs, p.ys, plotW, M.top, x0, x1, y0, y1, p.invertY])
 
   const pointerToIndex = (clientX: number, target: Element) => {
     const rect = target.getBoundingClientRect()
@@ -98,6 +104,18 @@ export function StreamChart(p: Props) {
     if (next != null) { e.preventDefault(); p.onHover(next) }
   }
 
+  // The peak sits at the sample's true value, which can be a touch above the
+  // line where the line averages several samples into one pixel.
+  const peakValue = p.peak ? p.ys[p.peak.index] : null
+  const peak = p.peak && peakValue != null && plotW > 0 ? (() => {
+    const x = sx(p.xs[p.peak.index])
+    const anchor: 'start' | 'middle' | 'end' =
+      x - M.left < PEAK_LABEL_HALF ? 'start'
+      : M.left + plotW - x < PEAK_LABEL_HALF ? 'end'
+      : 'middle'
+    return { x, y: sy(peakValue), anchor }
+  })() : null
+
   const hx = p.hoverIndex != null ? sx(p.xs[p.hoverIndex]) : null
   const hy = hx != null ? colY.get(Math.round(hx)) : undefined
   const inPlot = hy != null && hy >= M.top && hy <= M.top + plotH
@@ -112,11 +130,11 @@ export function StreamChart(p: Props) {
         {width > 0 && (
           <svg
             width={width}
-            height={HEIGHT}
+            height={height}
             className="chart-svg"
             tabIndex={0}
             role="img"
-            aria-label={`${p.title} line chart. Use the arrow keys to read values.`}
+            aria-label={`${p.title} line chart.${p.peak ? ` ${p.peak.label}.` : ''} Use the arrow keys to read values.`}
             onPointerMove={e => p.onHover(pointerToIndex(e.clientX, e.currentTarget))}
             onPointerDown={e => p.onHover(pointerToIndex(e.clientX, e.currentTarget))}
             onPointerLeave={e => { if (e.pointerType === 'mouse') p.onHover(null) }}
@@ -138,7 +156,7 @@ export function StreamChart(p: Props) {
               </g>
             ))}
             {p.xTicks.map(t => (
-              <text key={`x${t}`} className="chart-tick" x={sx(t)} y={HEIGHT - 6} textAnchor="middle">
+              <text key={`x${t}`} className="chart-tick" x={sx(t)} y={height - 6} textAnchor="middle">
                 {p.formatX(t)}
               </text>
             ))}
@@ -153,6 +171,14 @@ export function StreamChart(p: Props) {
                   <circle cx={hx} cy={hy} r={4} fill={p.color} stroke="#fff" strokeWidth={2} />
                 )}
               </>
+            )}
+            {peak && (
+              <g aria-hidden="true">
+                <circle cx={peak.x} cy={peak.y} r={4} fill={p.color} stroke="#fff" strokeWidth={2} />
+                <text className="chart-peak-label" x={peak.x} y={peak.y - 9} textAnchor={peak.anchor}>
+                  {p.peak!.label}
+                </text>
+              </g>
             )}
           </svg>
         )}

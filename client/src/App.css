@@ -208,6 +208,17 @@
   font-family: inherit;
   font-variant-numeric: tabular-nums;
 }
+.chart-peak-label {
+  font-size: 11px;
+  font-weight: 600;
+  fill: var(--text);
+  font-family: inherit;
+  /* A surface-colored halo keeps gridlines from running through the text */
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
 .chart-crosshair { stroke: var(--text-muted); stroke-width: 1; opacity: .6; }
 .chart-xlabel { text-align: center; font-size: .75rem; color: var(--text-muted); margin-top: .1rem; }
 .chart-empty { font-size: .85rem; color: var(--text-muted); padding: .75rem 0; }
