@@ -107,3 +107,31 @@ export function kmSplits(s: Streams): Split[] {
   if (rest >= 50) push(last, (rest / 1000).toFixed(2))
   return out
 }
+
+/** Seconds in the rolling window used when smoothing is on. */
+export const SMOOTHING_WINDOW_SEC = 30
+
+/**
+ * Centered rolling mean over a time window (time must be ascending). Nulls are
+ * skipped; a point whose window holds no values stays null.
+ */
+export function rollingMean(values: (number | null)[], time: number[], windowSec: number): (number | null)[] {
+  const half = windowSec / 2
+  const out: (number | null)[] = new Array(values.length)
+  let lo = 0
+  let hi = 0       // window is [lo, hi)
+  let sum = 0
+  let n = 0
+  for (let i = 0; i < values.length; i++) {
+    while (hi < values.length && time[hi] <= time[i] + half) {
+      const v = values[hi++]
+      if (v != null) { sum += v; n++ }
+    }
+    while (time[lo] < time[i] - half) {
+      const v = values[lo++]
+      if (v != null) { sum -= v; n-- }
+    }
+    out[i] = n ? sum / n : null
+  }
+  return out
+}

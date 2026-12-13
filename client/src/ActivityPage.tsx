@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { StreamChart } from './StreamChart'
 import {
   DECIMAL_STEPS, PACE_STEPS, TIME_STEPS, Streams,
-  formatDuration, formatKm, formatPace, kmSplits, niceTicks, paceSeries, quantile,
+  SMOOTHING_WINDOW_SEC, formatDuration, formatKm, formatPace, kmSplits, niceTicks, paceSeries, quantile,
+  rollingMean,
 } from './streams'
 
 // Series colors: slots 1 and 2 of the validated categorical palette.
@@ -17,6 +18,8 @@ interface ActivitySummary {
 }
 
 type XMode = 'distance' | 'time'
+
+const SMOOTH_KEY = 'activity.smoothing'
 
 interface Props {
   onDisconnected: () => void
@@ -43,6 +46,13 @@ export function ActivityPage({ onDisconnected }: Props) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [xMode, setXMode] = useState<XMode>('distance')
+  const [smooth, setSmooth] = useState(() => localStorage.getItem(SMOOTH_KEY) !== 'off')
+  const toggleSmooth = () => {
+    setSmooth(on => {
+      localStorage.setItem(SMOOTH_KEY, on ? 'off' : 'on')
+      return !on
+    })
+  }
   const [hover, setHover] = useState<number | null>(null)
 
   const handle401 = (res: Response) => {
@@ -107,13 +117,22 @@ export function ActivityPage({ onDisconnected }: Props) {
       hrTicks = niceTicks(lo, hi, 5, DECIMAL_STEPS)
     }
 
-    const pace = streams.velocity ? paceSeries(streams.velocity) : null
+    // Axes come from the raw data, so toggling smoothing changes only the lines
+    const rawPace = streams.velocity ? paceSeries(streams.velocity) : null
     let paceTicks: number[] | null = null
-    if (pace) {
-      const fast = quantile(pace, 0.01)
-      const slow = quantile(pace, 0.98)
+    if (rawPace) {
+      const fast = quantile(rawPace, 0.01)
+      const slow = quantile(rawPace, 0.98)
       if (fast != null && slow != null) paceTicks = niceTicks(fast, slow, 5, PACE_STEPS)
     }
+
+    // Pace is smoothed as speed, then converted: averaging sec/km directly
+    // would over-weight slow moments
+    const { time } = streams
+    const hrLine = hr && smooth ? rollingMean(hr, time, SMOOTHING_WINDOW_SEC) : hr
+    const pace = streams.velocity && smooth
+      ? paceSeries(rollingMean(streams.velocity, time, SMOOTHING_WINDOW_SEC).map(v => v ?? 0))
+      : rawPace
 
     return {
       useDistance,
@@ -122,11 +141,12 @@ export function ActivityPage({ onDisconnected }: Props) {
       xTicks: xTicksFor(xMax, useDistance ? DECIMAL_STEPS.map(s => s * 1000) : TIME_STEPS),
       hrTicks,
       hrPeak,
+      hrLine,
       pace,
       paceTicks,
       splits: kmSplits(streams),
     }
-  }, [streams, xMode])
+  }, [streams, xMode, smooth])
 
   const selected = activities.find(a => a.id === selectedId)
   const formatX = view?.useDistance ? (m: number) => `${m / 1000}` : formatTimeTick
@@ -134,7 +154,7 @@ export function ActivityPage({ onDisconnected }: Props) {
   // Readout for the crosshair position, shared by both charts
   const readout = (() => {
     if (!streams || !view || hover == null) return null
-    const hr = streams.heartrate?.[hover]
+    const hr = view.hrLine?.[hover]
     const pace = view.pace?.[hover]
     return {
       where: [
@@ -180,6 +200,15 @@ export function ActivityPage({ onDisconnected }: Props) {
             </button>
           ))}
         </div>
+        <button
+          type="button"
+          className={`pill smooth-toggle ${smooth ? 'active' : ''}`}
+          aria-pressed={smooth}
+          title={`${SMOOTHING_WINDOW_SEC}-second rolling average`}
+          onClick={toggleSmooth}
+        >
+          Smoothing
+        </button>
       </div>
 
       {error && <div className="strava-modal-error">{error}</div>}
@@ -210,10 +239,10 @@ export function ActivityPage({ onDisconnected }: Props) {
             )}
           </div>
 
-          {streams?.heartrate && view.hrTicks ? (
+          {view.hrLine && view.hrTicks ? (
             <StreamChart
               title="Heart rate" unit="bpm" color={HR_COLOR}
-              xs={view.xs} ys={streams.heartrate}
+              xs={view.xs} ys={view.hrLine!}
               xDomain={view.xDomain} xTicks={view.xTicks} yTicks={view.hrTicks}
               formatX={formatX} formatY={v => String(v)}
               peak={view.hrPeak ?? undefined}
