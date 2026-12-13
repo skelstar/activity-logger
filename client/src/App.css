@@ -225,6 +225,28 @@
 .chart-xlabel { text-align: center; font-size: .75rem; color: var(--text-muted); margin-top: .1rem; }
 .chart-empty { font-size: .85rem; color: var(--text-muted); padding: .75rem 0; }
 
+/* Route map and splits share a row on wider screens */
+.activity-row {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+  transition: opacity .15s;
+}
+.activity-row.is-loading { opacity: .5; }
+.activity-row > :only-child { grid-column: 1 / -1; }
+.map-card { display: flex; flex-direction: column; min-width: 0; }
+.route-map {
+  flex: 1;
+  min-height: 260px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  z-index: 0;   /* keep Leaflet's panes under the Strava modal */
+}
+@media (min-width: 700px) {
+  .activity-row { grid-template-columns: 1fr 1fr; align-items: stretch; }
+  .route-map { min-height: 320px; }
+}
+
 .splits-title { font-size: 1rem; margin-bottom: .5rem; }
 .splits-table {
   width: 100%;
