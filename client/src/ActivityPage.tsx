@@ -20,6 +20,9 @@ interface ActivitySummary {
 
 type XMode = 'distance' | 'time'
 
+// Strava zone bounds in bpm; the top zone's max is -1 (open-ended)
+interface HrZone { min: number; max: number }
+
 const SMOOTH_KEY = 'activity.smoothing'
 
 interface Props {
@@ -56,6 +59,21 @@ export function ActivityPage({ onDisconnected }: Props) {
   }
   const [hover, setHover] = useState<number | null>(null)
   const [mapExpanded, setMapExpanded] = useState(false)
+  const [hrZones, setHrZones] = useState<HrZone[] | null>(null)
+  const [zonesNeedReconnect, setZonesNeedReconnect] = useState(false)
+
+  // The athlete's HR zones from Strava; only zone 2 is shown
+  useEffect(() => {
+    fetch('/api/strava/zones')
+      .then(r => (r.ok ? r.json() : null))
+      .then((data: { heartRate: HrZone[] | null; needsReconnect: boolean } | null) => {
+        if (!data) return
+        setHrZones(data.heartRate)
+        setZonesNeedReconnect(data.needsReconnect)
+      })
+      .catch(() => {})
+  }, [])
+  const zone2 = hrZones && hrZones.length >= 2 && hrZones[1].max > hrZones[1].min ? hrZones[1] : null
 
   const handle401 = (res: Response) => {
     if (res.status !== 401) return false
@@ -114,8 +132,9 @@ export function ActivityPage({ onDisconnected }: Props) {
       const maxIndex = hr.reduce((best, v, i) => (v > hr[best] ? i : best), 0)
       hrPeak = { index: maxIndex, label: `Max ${Math.round(hr[maxIndex])} bpm` }
       // Trim the lowest 2% so a slow-to-lock strap at the start doesn't stretch the axis
-      const lo = quantile(hr, 0.02) ?? 0
-      const hi = Math.max(...hr)
+      // and widen it to take in all of zone 2, so its band is always visible
+      const lo = Math.min(quantile(hr, 0.02) ?? 0, zone2?.min ?? Infinity)
+      const hi = Math.max(Math.max(...hr), zone2?.max ?? -Infinity)
       hrTicks = niceTicks(lo, hi, 5, DECIMAL_STEPS)
     }
 
@@ -148,7 +167,7 @@ export function ActivityPage({ onDisconnected }: Props) {
       paceTicks,
       splits: kmSplits(streams),
     }
-  }, [streams, xMode, smooth])
+  }, [streams, xMode, smooth, zone2?.min, zone2?.max])
 
   const selected = activities.find(a => a.id === selectedId)
   const hasRoute = !!streams?.latlng && streams.latlng.length > 1
@@ -249,10 +268,16 @@ export function ActivityPage({ onDisconnected }: Props) {
               xDomain={view.xDomain} xTicks={view.xTicks} yTicks={view.hrTicks}
               formatX={formatX} formatY={v => String(v)}
               peak={view.hrPeak ?? undefined}
+              band={zone2 ? { from: zone2.min, to: zone2.max, label: `HZ2 ${zone2.min}–${zone2.max}` } : undefined}
               hoverIndex={hover} onHover={setHover}
             />
           ) : (
             <p className="chart-empty">No heart rate data for this activity.</p>
+          )}
+          {view.hrLine && zonesNeedReconnect && (
+            <p className="chart-note">
+              To show your HR zone 2, <a href="/api/strava/login">reconnect Strava</a> and allow access to your profile.
+            </p>
           )}
 
           {view.pace && view.paceTicks ? (

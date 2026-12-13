@@ -95,7 +95,8 @@ export function createStravaRouter(store: TokenStore, opts: { publicUrl: string 
         redirect_uri: redirectUri,
         response_type: 'code',
         approval_prompt: 'auto',
-        scope: 'activity:read_all',
+        // profile:read_all is for the athlete's heart rate zones; the app works without it
+        scope: 'activity:read_all,profile:read_all',
         state,
       }).toString()
       res.redirect(url.toString())
@@ -154,12 +155,14 @@ export function createStravaRouter(store: TokenStore, opts: { publicUrl: string 
 
   // GET a Strava API path for the session's athlete. A 401 from Strava means
   // the athlete revoked access, so their tokens are dropped.
-  async function stravaGet<T>(athleteId: number, path: string): Promise<T> {
+  // With keepTokensOn401, a 401 is thrown as StravaApiError instead: Strava
+  // also answers 401 when a token merely lacks an optional scope.
+  async function stravaGet<T>(athleteId: number, path: string, opts: { keepTokensOn401?: boolean } = {}): Promise<T> {
     const token = await getAccessToken(athleteId)
     const r = await fetch(`https://www.strava.com/api/v3${path}`, {
       headers: { Authorization: `Bearer ${token}` },
     })
-    if (r.status === 401) {
+    if (r.status === 401 && !opts.keepTokensOn401) {
       store.delete(athleteId)
       throw new NotConnectedError()
     }
@@ -199,6 +202,26 @@ export function createStravaRouter(store: TokenStore, opts: { publicUrl: string 
         hasMore: activities.length === perPage,
       })
     } catch (err) {
+      sendError(res, err)
+    }
+  })
+
+  // The athlete's current heart rate zones, as set in Strava. Needs the
+  // profile:read_all scope, which athletes who connected before it was
+  // requested don't have: they get needsReconnect instead of an error.
+  router.get('/zones', async (req: Request, res: Response) => {
+    const athleteId = sessionAthleteId(req)
+    if (athleteId == null) { res.status(401).json({ error: 'not_connected' }); return }
+    try {
+      const zones = await stravaGet<{ heart_rate?: { zones?: { min: number; max: number }[] } }>(
+        athleteId, '/athlete/zones', { keepTokensOn401: true },
+      )
+      res.json({ heartRate: zones.heart_rate?.zones ?? null, needsReconnect: false })
+    } catch (err) {
+      if (err instanceof StravaApiError && (err.status === 401 || err.status === 403)) {
+        res.json({ heartRate: null, needsReconnect: true })
+        return
+      }
       sendError(res, err)
     }
   })

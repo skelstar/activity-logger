@@ -14,6 +14,7 @@ interface Props {
   formatX: (x: number) => string
   formatY: (y: number) => string
   peak?: { index: number; label: string }   // a sample to mark and label, e.g. max HR
+  band?: { from: number; to: number; label: string }   // a y range to shade, e.g. HR zone 2
   hoverIndex: number | null
   onHover: (i: number | null) => void
 }
@@ -116,6 +117,15 @@ export function StreamChart(p: Props) {
     return { x, y: sy(peakValue), anchor }
   })() : null
 
+  // The band, clipped to the plot area
+  const band = p.band && plotW > 0 ? (() => {
+    const a = sy(p.band.from)
+    const b = sy(p.band.to)
+    const top = Math.max(M.top, Math.min(a, b))
+    const bottom = Math.min(M.top + plotH, Math.max(a, b))
+    return bottom > top ? { top, bottom } : null
+  })() : null
+
   const hx = p.hoverIndex != null ? sx(p.xs[p.hoverIndex]) : null
   const hy = hx != null ? colY.get(Math.round(hx)) : undefined
   const inPlot = hy != null && hy >= M.top && hy <= M.top + plotH
@@ -134,7 +144,7 @@ export function StreamChart(p: Props) {
             className="chart-svg"
             tabIndex={0}
             role="img"
-            aria-label={`${p.title} line chart.${p.peak ? ` ${p.peak.label}.` : ''} Use the arrow keys to read values.`}
+            aria-label={`${p.title} line chart.${p.peak ? ` ${p.peak.label}.` : ''}${p.band ? ` Shaded band: ${p.band.label}.` : ''} Use the arrow keys to read values.`}
             onPointerMove={e => p.onHover(pointerToIndex(e.clientX, e.currentTarget))}
             onPointerDown={e => p.onHover(pointerToIndex(e.clientX, e.currentTarget))}
             onPointerLeave={e => { if (e.pointerType === 'mouse') p.onHover(null) }}
@@ -160,6 +170,16 @@ export function StreamChart(p: Props) {
                 {p.formatX(t)}
               </text>
             ))}
+
+            {band && (
+              <g aria-hidden="true">
+                <rect x={M.left} y={band.top} width={plotW} height={band.bottom - band.top}
+                  fill={p.color} fillOpacity={0.12} />
+                <text className="chart-band-label" x={M.left + plotW - 6} y={band.top + 12} textAnchor="end">
+                  {p.band!.label}
+                </text>
+              </g>
+            )}
 
             <path d={path} fill="none" stroke={p.color} strokeWidth={2}
               strokeLinejoin="round" strokeLinecap="round" clipPath={`url(#${clipId})`} />
