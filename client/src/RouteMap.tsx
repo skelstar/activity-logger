@@ -5,17 +5,20 @@ import 'leaflet/dist/leaflet.css'
 interface Props {
   latlng: [number, number][]
   hoverIndex: number | null    // sample index from the charts' crosshair
+  expanded: boolean            // the map is in its larger, full-width size
+  onToggleExpanded: () => void
 }
 
 const ROUTE_COLOR = '#fc4c02'
 const INK = '#1a0f0a'
 
 /** The activity's GPS track on an OpenTopoMap base, with a marker that follows the charts' crosshair. */
-export function RouteMap({ latlng, hoverIndex }: Props) {
+export function RouteMap({ latlng, hoverIndex, expanded, onToggleExpanded }: Props) {
   const elRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
   const routeRef = useRef<L.LayerGroup | null>(null)
   const hoverRef = useRef<L.CircleMarker | null>(null)
+  const boundsRef = useRef<L.LatLngBounds | null>(null)
 
   // Create the map once
   useEffect(() => {
@@ -55,8 +58,20 @@ export function RouteMap({ latlng, hoverIndex }: Props) {
       .bindTooltip('Start').addTo(group)
     L.circleMarker(latlng[latlng.length - 1], { radius: 6, color: '#fff', weight: 2, fillColor: INK, fillOpacity: 1 })
       .bindTooltip('Finish').addTo(group)
-    map.fitBounds(line.getBounds(), { padding: [16, 16] })
+    boundsRef.current = line.getBounds()
+    map.fitBounds(boundsRef.current, { padding: [16, 16] })
   }, [latlng])
+
+  // Re-fit the route when the map changes size, once the new layout is in place
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const map = mapRef.current
+      if (!map || !boundsRef.current) return
+      map.invalidateSize()
+      map.fitBounds(boundsRef.current, { padding: [16, 16] })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [expanded])
 
   // Follow the crosshair
   useEffect(() => {
@@ -77,5 +92,26 @@ export function RouteMap({ latlng, hoverIndex }: Props) {
     }
   }, [hoverIndex, latlng])
 
-  return <div ref={elRef} className="route-map" role="img" aria-label="Map of the activity's route" />
+  const sizeLabel = expanded ? 'Shrink map' : 'Expand map'
+  return (
+    <div className="route-map-wrap">
+      <div ref={elRef} className="route-map" role="img" aria-label="Map of the activity's route" />
+      <button
+        type="button"
+        className="map-size-btn"
+        onClick={onToggleExpanded}
+        aria-label={sizeLabel}
+        title={sizeLabel}
+      >
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+          strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          {expanded
+            // Arrows pointing in to the centre
+            ? <path d="M6 2v4H2M10 2v4h4M6 14v-4H2M10 14v-4h4" />
+            // Arrows pointing out to the corners
+            : <path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4" />}
+        </svg>
+      </button>
+    </div>
+  )
 }

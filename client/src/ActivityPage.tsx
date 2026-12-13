@@ -55,6 +55,7 @@ export function ActivityPage({ onDisconnected }: Props) {
     })
   }
   const [hover, setHover] = useState<number | null>(null)
+  const [mapExpanded, setMapExpanded] = useState(false)
 
   const handle401 = (res: Response) => {
     if (res.status !== 401) return false
@@ -271,11 +272,15 @@ export function ActivityPage({ onDisconnected }: Props) {
       )}
 
       {view && (hasRoute || view.splits.length > 0) && (
-        <div className={`activity-row ${loading ? 'is-loading' : ''}`}>
+        <div className={`activity-row ${mapExpanded ? 'map-expanded' : ''} ${loading ? 'is-loading' : ''}`}>
           {hasRoute && (
             <div className="card map-card">
-              <h3 className="splits-title">Route</h3>
-              <RouteMap latlng={streams!.latlng!} hoverIndex={hover} />
+              <RouteMap
+                latlng={streams!.latlng!}
+                hoverIndex={hover}
+                expanded={mapExpanded}
+                onToggleExpanded={() => setMapExpanded(x => !x)}
+              />
             </div>
           )}
           {view.splits.length > 0 && (
