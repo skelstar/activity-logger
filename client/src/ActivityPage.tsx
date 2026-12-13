@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { StreamChart } from './StreamChart'
+import { RouteMap } from './RouteMap'
 import {
   DECIMAL_STEPS, PACE_STEPS, TIME_STEPS, Streams,
   SMOOTHING_WINDOW_SEC, formatDuration, formatKm, formatPace, kmSplits, niceTicks, paceSeries, quantile,
@@ -149,6 +150,7 @@ export function ActivityPage({ onDisconnected }: Props) {
   }, [streams, xMode, smooth])
 
   const selected = activities.find(a => a.id === selectedId)
+  const hasRoute = !!streams?.latlng && streams.latlng.length > 1
   const formatX = view?.useDistance ? (m: number) => `${m / 1000}` : formatTimeTick
 
   // Readout for the crosshair position, shared by both charts
@@ -268,25 +270,35 @@ export function ActivityPage({ onDisconnected }: Props) {
         </div>
       )}
 
-      {view && view.splits.length > 0 && (
-        <div className="card splits">
-          <h3 className="splits-title">Splits</h3>
-          <table className="splits-table">
-            <thead>
-              <tr><th>km</th><th>Time</th><th>Pace /km</th><th>Avg HR</th></tr>
-            </thead>
-            <tbody>
-              {view.splits.map(s => (
-                <tr key={s.label}>
-                  <td>{s.label}</td>
-                  <td>{formatDuration(s.time)}</td>
-                  <td>{formatPace(s.pace)}</td>
-                  <td>{s.avgHr != null ? Math.round(s.avgHr) : '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p className="splits-note">Elapsed time, including stops.</p>
+      {view && (hasRoute || view.splits.length > 0) && (
+        <div className={`activity-row ${loading ? 'is-loading' : ''}`}>
+          {hasRoute && (
+            <div className="card map-card">
+              <h3 className="splits-title">Route</h3>
+              <RouteMap latlng={streams!.latlng!} hoverIndex={hover} />
+            </div>
+          )}
+          {view.splits.length > 0 && (
+            <div className="card splits">
+              <h3 className="splits-title">Splits</h3>
+              <table className="splits-table">
+                <thead>
+                  <tr><th>km</th><th>Time</th><th>Pace /km</th><th>Avg HR</th></tr>
+                </thead>
+                <tbody>
+                  {view.splits.map(s => (
+                    <tr key={s.label}>
+                      <td>{s.label}</td>
+                      <td>{formatDuration(s.time)}</td>
+                      <td>{formatPace(s.pace)}</td>
+                      <td>{s.avgHr != null ? Math.round(s.avgHr) : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="splits-note">Elapsed time, including stops.</p>
+            </div>
+          )}
         </div>
       )}
 

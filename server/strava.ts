@@ -12,7 +12,7 @@ class StravaApiError extends Error {
   constructor(readonly status: number) { super(`Strava API error: ${status}`) }
 }
 
-const STREAM_KEYS = ['time', 'distance', 'heartrate', 'velocity_smooth'] as const
+const STREAM_KEYS = ['time', 'distance', 'heartrate', 'velocity_smooth', 'latlng'] as const
 type StreamKey = typeof STREAM_KEYS[number]
 
 interface TokenResponse {
@@ -210,7 +210,7 @@ export function createStravaRouter(store: TokenStore, opts: { publicUrl: string 
     if (athleteId == null) { res.status(401).json({ error: 'not_connected' }); return }
     if (!/^\d+$/.test(req.params.id)) { res.status(400).json({ error: 'invalid id' }); return }
     try {
-      const streams = await stravaGet<Partial<Record<StreamKey, { data: number[] }>>>(
+      const streams = await stravaGet<Partial<Record<Exclude<StreamKey, 'latlng'>, { data: number[] }>> & { latlng?: { data: [number, number][] } }>(
         athleteId,
         `/activities/${req.params.id}/streams?keys=${STREAM_KEYS.join(',')}&key_by_type=true`,
       )
@@ -219,6 +219,7 @@ export function createStravaRouter(store: TokenStore, opts: { publicUrl: string 
         distance: streams.distance?.data ?? null,
         heartrate: streams.heartrate?.data ?? null,
         velocity: streams.velocity_smooth?.data ?? null,
+        latlng: streams.latlng?.data ?? null,
       })
     } catch (err) {
       sendError(res, err)
