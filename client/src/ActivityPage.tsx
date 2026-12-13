@@ -96,7 +96,11 @@ export function ActivityPage({ onDisconnected }: Props) {
 
     const hr = streams.heartrate
     let hrTicks: number[] | null = null
+    let hrPeak: { index: number; label: string } | null = null
     if (hr) {
+      // First sample at the activity's max HR
+      const maxIndex = hr.reduce((best, v, i) => (v > hr[best] ? i : best), 0)
+      hrPeak = { index: maxIndex, label: `Max ${Math.round(hr[maxIndex])} bpm` }
       // Trim the lowest 2% so a slow-to-lock strap at the start doesn't stretch the axis
       const lo = quantile(hr, 0.02) ?? 0
       const hi = Math.max(...hr)
@@ -117,6 +121,7 @@ export function ActivityPage({ onDisconnected }: Props) {
       xDomain: [0, xMax] as [number, number],
       xTicks: xTicksFor(xMax, useDistance ? DECIMAL_STEPS.map(s => s * 1000) : TIME_STEPS),
       hrTicks,
+      hrPeak,
       pace,
       paceTicks,
       splits: kmSplits(streams),
@@ -211,6 +216,7 @@ export function ActivityPage({ onDisconnected }: Props) {
               xs={view.xs} ys={streams.heartrate}
               xDomain={view.xDomain} xTicks={view.xTicks} yTicks={view.hrTicks}
               formatX={formatX} formatY={v => String(v)}
+              peak={view.hrPeak ?? undefined}
               hoverIndex={hover} onHover={setHover}
             />
           ) : (
