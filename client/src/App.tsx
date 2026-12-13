@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 // @ts-ignore: allow importing CSS without type declarations
 import './App.css'
 import { RangeSlider } from './RangeSlider'
+import { ActivityPage } from './ActivityPage'
 
 const DEFAULT_ROUTES = ['Tip Track Commute', 'Waimapihi', 'Fenceline']
 const HR_DEFAULT_MIN = 120
@@ -116,6 +117,19 @@ interface StravaActivity {
   vert: number | null
 }
 
+// Top-level tools, shown as tabs above the main body. The selected tab is
+// kept in the URL hash (#activity) so a reload stays on the same tab.
+const PAGES = [
+  { id: 'log', label: 'Log run' },
+  { id: 'activity', label: 'Activity' },
+] as const
+type Page = typeof PAGES[number]['id']
+
+function pageFromHash(): Page {
+  const id = window.location.hash.slice(1)
+  return PAGES.find(p => p.id === id)?.id ?? 'log'
+}
+
 const INITIAL: FormState = {
   date: 'today',
   dateCustom: '',
@@ -130,6 +144,16 @@ const INITIAL: FormState = {
 }
 
 export default function App() {
+  const [page, setPage] = useState<Page>(pageFromHash)
+  useEffect(() => {
+    const onHash = () => setPage(pageFromHash())
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+  const goTo = (p: Page) => {
+    setPage(p)
+    window.history.replaceState({}, '', p === 'log' ? window.location.pathname : `#${p}`)
+  }
   const [form, setForm] = useState<FormState>(INITIAL)
   const [routes, setRoutes] = useState<string[]>(DEFAULT_ROUTES)
   const [copied, setCopied] = useState<'text' | 'json' | null>(null)
@@ -205,7 +229,7 @@ export default function App() {
     if (!el) return
     el.style.height = 'auto'
     el.style.height = `${el.scrollHeight}px`
-  }, [displayText, displayJson, tab])
+  }, [displayText, displayJson, tab, page])
 
   const copy = async (type: 'text' | 'json') => {
     await navigator.clipboard.writeText(type === 'text' ? displayText : displayJson)
@@ -298,9 +322,11 @@ export default function App() {
           <div className="header-right">
             {stravaUser?.connected ? (
               <>
-                <button className="strava-btn" onClick={openStravaPicker}>
-                  Get from Strava
-                </button>
+                {page === 'log' && (
+                  <button className="strava-btn" onClick={openStravaPicker}>
+                    Get from Strava
+                  </button>
+                )}
                 <button className="strava-link" onClick={disconnectStrava}>
                   Disconnect{stravaUser.firstname ? ` (${stravaUser.firstname})` : ''}
                 </button>
@@ -315,6 +341,41 @@ export default function App() {
         </div>
       </header>
 
+      <nav className="page-tabs" role="tablist">
+        {PAGES.map(p => (
+          <button
+            key={p.id}
+            role="tab"
+            aria-selected={page === p.id}
+            className={`page-tab ${page === p.id ? 'active' : ''}`}
+            onClick={() => goTo(p.id)}
+          >
+            {p.label}
+          </button>
+        ))}
+      </nav>
+
+      {page === 'activity' && (
+        <div className="layout">
+          {stravaUser?.connected ? (
+            <ActivityPage
+              onDisconnected={() => {
+                setStravaUser({ connected: false, firstname: null })
+                setStravaError('Strava connection expired. Please reconnect.')
+              }}
+            />
+          ) : stravaUser && (
+            <div className="card placeholder">
+              <h2 className="placeholder-title">Activity</h2>
+              <p className="placeholder-text">
+                Connect with Strava to see heart rate and pace charts for your activities.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {page === 'log' && <>
       {stravaOpen && (
         <div className="strava-modal-backdrop" onClick={() => setStravaOpen(false)}>
           <div className="strava-modal" onClick={e => e.stopPropagation()}>
@@ -534,6 +595,7 @@ export default function App() {
           </div>
         </div>
       </div>
+      </>}
       <footer className="powered-by">Powered by Strava</footer>
     </div>
   )

@@ -8,6 +8,12 @@ const SESSION_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 365
 const REFRESH_MARGIN_MS = 60_000
 
 class NotConnectedError extends Error {}
+class StravaApiError extends Error {
+  constructor(readonly status: number) { super(`Strava API error: ${status}`) }
+}
+
+const STREAM_KEYS = ['time', 'distance', 'heartrate', 'velocity_smooth'] as const
+type StreamKey = typeof STREAM_KEYS[number]
 
 interface TokenResponse {
   access_token: string
@@ -146,23 +152,39 @@ export function createStravaRouter(store: TokenStore, opts: { publicUrl: string 
     res.json({ ok: true })
   })
 
+  // GET a Strava API path for the session's athlete. A 401 from Strava means
+  // the athlete revoked access, so their tokens are dropped.
+  async function stravaGet<T>(athleteId: number, path: string): Promise<T> {
+    const token = await getAccessToken(athleteId)
+    const r = await fetch(`https://www.strava.com/api/v3${path}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    if (r.status === 401) {
+      store.delete(athleteId)
+      throw new NotConnectedError()
+    }
+    if (!r.ok) throw new StravaApiError(r.status)
+    return await r.json() as T
+  }
+
+  const sendError = (res: Response, err: unknown) => {
+    if (err instanceof NotConnectedError) { res.status(401).json({ error: 'not_connected' }); return }
+    if (err instanceof StravaApiError) {
+      res.status(err.status === 404 ? 404 : 502).json({ error: `Strava API error: ${err.status}` })
+      return
+    }
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Unknown error' })
+  }
+
   router.get('/activities', async (req: Request, res: Response) => {
     const athleteId = sessionAthleteId(req)
     if (athleteId == null) { res.status(401).json({ error: 'not_connected' }); return }
     try {
       const page = Math.max(1, parseInt(String(req.query.page ?? '1'), 10) || 1)
       const perPage = Math.min(50, Math.max(1, parseInt(String(req.query.per_page ?? '15'), 10) || 15))
-      const token = await getAccessToken(athleteId)
-      const r = await fetch(`https://www.strava.com/api/v3/athlete/activities?page=${page}&per_page=${perPage}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      if (r.status === 401) {
-        store.delete(athleteId)
-        res.status(401).json({ error: 'not_connected' })
-        return
-      }
-      if (!r.ok) { res.status(502).json({ error: `Strava API error: ${r.status}` }); return }
-      const activities = await r.json() as StravaSummary[]
+      const activities = await stravaGet<StravaSummary[]>(
+        athleteId, `/athlete/activities?page=${page}&per_page=${perPage}`,
+      )
       res.json({
         activities: activities.map(a => ({
           id: a.id,
@@ -177,8 +199,29 @@ export function createStravaRouter(store: TokenStore, opts: { publicUrl: string 
         hasMore: activities.length === perPage,
       })
     } catch (err) {
-      if (err instanceof NotConnectedError) { res.status(401).json({ error: 'not_connected' }); return }
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Unknown error' })
+      sendError(res, err)
+    }
+  })
+
+  // Per-sample data for one activity, for the HR / pace charts. Any stream the
+  // activity lacks (no HR strap, no GPS) comes back as null.
+  router.get('/activities/:id/streams', async (req: Request, res: Response) => {
+    const athleteId = sessionAthleteId(req)
+    if (athleteId == null) { res.status(401).json({ error: 'not_connected' }); return }
+    if (!/^\d+$/.test(req.params.id)) { res.status(400).json({ error: 'invalid id' }); return }
+    try {
+      const streams = await stravaGet<Partial<Record<StreamKey, { data: number[] }>>>(
+        athleteId,
+        `/activities/${req.params.id}/streams?keys=${STREAM_KEYS.join(',')}&key_by_type=true`,
+      )
+      res.json({
+        time: streams.time?.data ?? [],
+        distance: streams.distance?.data ?? null,
+        heartrate: streams.heartrate?.data ?? null,
+        velocity: streams.velocity_smooth?.data ?? null,
+      })
+    } catch (err) {
+      sendError(res, err)
     }
   })
 

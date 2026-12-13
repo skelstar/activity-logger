@@ -1,0 +1,162 @@
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { nearestIndex } from './streams'
+
+interface Props {
+  title: string
+  unit: string
+  color: string
+  xs: number[]                 // ascending x per sample
+  ys: (number | null)[]        // null = gap in the line
+  xDomain: [number, number]
+  xTicks: number[]             // inside xDomain
+  yTicks: number[]             // first and last define the y domain
+  invertY?: boolean            // true: smaller values at the top (pace: faster is up)
+  formatX: (x: number) => string
+  formatY: (y: number) => string
+  hoverIndex: number | null
+  onHover: (i: number | null) => void
+}
+
+const HEIGHT = 170
+const M = { top: 10, right: 12, bottom: 24, left: 44 }
+
+/**
+ * One single-series line chart. Several share an x-axis and a hover index, so
+ * the crosshair moves across all of them together.
+ */
+export function StreamChart(p: Props) {
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(0)
+  const clipId = useId()
+
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el) return
+    const ro = new ResizeObserver(([e]) => setWidth(Math.floor(e.contentRect.width)))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  const plotW = Math.max(0, width - M.left - M.right)
+  const plotH = HEIGHT - M.top - M.bottom
+  const [x0, x1] = p.xDomain
+  const y0 = p.yTicks[0]
+  const y1 = p.yTicks[p.yTicks.length - 1]
+  const sx = (x: number) => M.left + ((x - x0) / (x1 - x0 || 1)) * plotW
+  const sy = (y: number) => {
+    const t = (y - y0) / (y1 - y0 || 1)
+    return M.top + (p.invertY ? t : 1 - t) * plotH
+  }
+
+  // Average the samples falling in each pixel column, so a long activity
+  // draws one point per pixel. A column with no values breaks the line.
+  // colY keeps each column's plotted y, so the hover dot sits on the line.
+  const { path, colY } = useMemo(() => {
+    const colY = new Map<number, number>()
+    if (!plotW) return { path: '', colY }
+    let d = ''
+    let pen = false
+    let col = -1
+    let sum = 0
+    let n = 0
+    const flush = () => {
+      if (col < 0) return
+      if (n === 0) { pen = false; return }
+      const y = sy(sum / n)
+      colY.set(col, y)
+      d += `${pen ? 'L' : 'M'}${col},${y.toFixed(1)}`
+      pen = true
+    }
+    for (let i = 0; i < p.xs.length; i++) {
+      const c = Math.round(sx(p.xs[i]))
+      if (c !== col) { flush(); col = c; sum = 0; n = 0 }
+      const v = p.ys[i]
+      if (v != null) { sum += v; n++ }
+    }
+    flush()
+    return { path: d, colY }
+    // sx/sy derive from these values
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.xs, p.ys, plotW, x0, x1, y0, y1, p.invertY])
+
+  const pointerToIndex = (clientX: number, target: Element) => {
+    const rect = target.getBoundingClientRect()
+    const x = x0 + ((clientX - rect.left - M.left) / (plotW || 1)) * (x1 - x0)
+    return nearestIndex(p.xs, Math.min(x1, Math.max(x0, x)))
+  }
+
+  const onKey = (e: React.KeyboardEvent) => {
+    const n = p.xs.length
+    const step = Math.max(1, Math.round(n / 100))
+    const cur = p.hoverIndex ?? 0
+    const next =
+      e.key === 'ArrowRight' ? Math.min(n - 1, cur + step)
+      : e.key === 'ArrowLeft' ? Math.max(0, cur - step)
+      : e.key === 'Home' ? 0
+      : e.key === 'End' ? n - 1
+      : null
+    if (next != null) { e.preventDefault(); p.onHover(next) }
+  }
+
+  const hx = p.hoverIndex != null ? sx(p.xs[p.hoverIndex]) : null
+  const hy = hx != null ? colY.get(Math.round(hx)) : undefined
+  const inPlot = hy != null && hy >= M.top && hy <= M.top + plotH
+
+  return (
+    <figure className="chart">
+      <figcaption className="chart-title">
+        <span className="chart-key" style={{ background: p.color }} />
+        {p.title} <span className="chart-unit">({p.unit})</span>
+      </figcaption>
+      <div ref={wrapRef} className="chart-wrap">
+        {width > 0 && (
+          <svg
+            width={width}
+            height={HEIGHT}
+            className="chart-svg"
+            tabIndex={0}
+            role="img"
+            aria-label={`${p.title} line chart. Use the arrow keys to read values.`}
+            onPointerMove={e => p.onHover(pointerToIndex(e.clientX, e.currentTarget))}
+            onPointerDown={e => p.onHover(pointerToIndex(e.clientX, e.currentTarget))}
+            onPointerLeave={e => { if (e.pointerType === 'mouse') p.onHover(null) }}
+            onKeyDown={onKey}
+            onBlur={() => p.onHover(null)}
+          >
+            <defs>
+              <clipPath id={clipId}>
+                <rect x={M.left} y={M.top - 1} width={plotW} height={plotH + 2} />
+              </clipPath>
+            </defs>
+
+            {p.yTicks.map(t => (
+              <g key={`y${t}`}>
+                <line className="chart-grid" x1={M.left} x2={M.left + plotW} y1={sy(t)} y2={sy(t)} />
+                <text className="chart-tick" x={M.left - 6} y={sy(t)} dy="0.32em" textAnchor="end">
+                  {p.formatY(t)}
+                </text>
+              </g>
+            ))}
+            {p.xTicks.map(t => (
+              <text key={`x${t}`} className="chart-tick" x={sx(t)} y={HEIGHT - 6} textAnchor="middle">
+                {p.formatX(t)}
+              </text>
+            ))}
+
+            <path d={path} fill="none" stroke={p.color} strokeWidth={2}
+              strokeLinejoin="round" strokeLinecap="round" clipPath={`url(#${clipId})`} />
+
+            {hx != null && (
+              <>
+                <line className="chart-crosshair" x1={hx} x2={hx} y1={M.top} y2={M.top + plotH} />
+                {inPlot && (
+                  <circle cx={hx} cy={hy} r={4} fill={p.color} stroke="#fff" strokeWidth={2} />
+                )}
+              </>
+            )}
+          </svg>
+        )}
+      </div>
+    </figure>
+  )
+}
