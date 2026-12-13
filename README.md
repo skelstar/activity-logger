@@ -41,7 +41,7 @@ SESSION_SECRET=any-long-random-string
 PUBLIC_URL=http://localhost:5173
 ```
 
-Each user connects their own Strava account through OAuth (scope `activity:read_all`). Their tokens are stored in a SQLite database at `server/data/app.db` (git-ignored), or wherever `DATA_DIR` points.
+Each user connects their own Strava account through OAuth (scopes `activity:read_all` and `profile:read_all`; the second is only used to read their heart rate zones, and the app works without it). Their tokens are stored in a SQLite database at `server/data/app.db` (git-ignored), or wherever `DATA_DIR` points.
 
 In your [Strava API settings](https://www.strava.com/settings/api), set **Authorization Callback Domain** to `localhost` for local development (the production host when deployed). The app can only be authorized by as many athletes as your Strava app allows (shown on that settings page).
 
