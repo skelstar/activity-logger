@@ -157,7 +157,7 @@ export function StreamChart(p: Props) {
   // The peak sits at the sample's true value, which can be a touch above the
   // line where the line averages several samples into one pixel.
   const peakValue = p.peak ? p.ys[p.peak.index] : null
-  const peak = p.peak && peakValue != null && plotW > 0 ? (() => {
+  const peak = p.peak && peakValue != null && plotW > 0 && p.xs[p.peak.index] >= x0 && p.xs[p.peak.index] <= x1 ? (() => {
     const x = sx(p.xs[p.peak.index])
     const anchor: 'start' | 'middle' | 'end' =
       x - M.left < PEAK_LABEL_HALF ? 'start'
@@ -182,7 +182,9 @@ export function StreamChart(p: Props) {
     return right > left ? { left, right } : null
   })() : null
 
-  const hx = p.hoverIndex != null ? sx(p.xs[p.hoverIndex]) : null
+  // Zoomed in, the crosshair, markers and peak can fall outside the plot: leave them out
+  const inX = (x: number) => x >= x0 && x <= x1
+  const hx = p.hoverIndex != null && inX(p.xs[p.hoverIndex]) ? sx(p.xs[p.hoverIndex]) : null
   const hy = hx != null ? colY.get(Math.round(hx)) : undefined
   const inPlot = hy != null && hy >= M.top && hy <= M.top + plotH
 
@@ -252,7 +254,7 @@ export function StreamChart(p: Props) {
               </g>
             )}
 
-            {p.markers?.map(m => (
+            {p.markers?.filter(m => inX(m.x)).map(m => (
               <line key={`m${m.x}`} className={`chart-marker ${m.custom ? 'is-custom' : m.auto ? 'is-auto' : ''}`}
                 x1={sx(m.x)} x2={sx(m.x)} y1={M.top} y2={M.top + plotH} />
             ))}
