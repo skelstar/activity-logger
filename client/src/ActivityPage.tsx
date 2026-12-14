@@ -145,6 +145,16 @@ interface Props {
 }
 
 /** Ticks covering [0, max], keeping only those inside the data. */
+// Zoomed to a row, the charts show this share of its length on each side, and
+// never less than this share of the whole activity, for context
+const ZOOM_CONTEXT = 0.15
+const ZOOM_MIN_CONTEXT = 0.02
+
+/** Ticks inside [lo, hi]. */
+function xTicksIn(lo: number, hi: number, steps: number[]): number[] {
+  return niceTicks(lo, hi, 6, steps).filter(t => t >= lo && t <= hi)
+}
+
 function xTicksFor(max: number, steps: number[]): number[] {
   return niceTicks(0, max, 6, steps).filter(t => t <= max)
 }
@@ -352,6 +362,7 @@ export function ActivityPage({ onDisconnected }: Props) {
       elevation,
       xs,
       xDomain: [0, xMax] as [number, number],
+      xSteps: useDistance ? DECIMAL_STEPS.map(s => s * 1000) : TIME_STEPS,
       xTicks: xTicksFor(xMax, useDistance ? DECIMAL_STEPS.map(s => s * 1000) : TIME_STEPS),
       hrTicks,
       hrPeak,
@@ -413,6 +424,21 @@ export function ActivityPage({ onDisconnected }: Props) {
   const activeSeg = shownLap != null ? segments[shownLap] : undefined
   const selectedSeg = selectedLap != null ? segments[selectedLap] : undefined
   const selectedRange: [number, number] | null = selectedSeg ? [selectedSeg.startIndex, selectedSeg.endIndex] : null
+
+  // The charts' x-axis: the whole activity, or zoomed to the selected row with some context either side
+  const zoom = view && selectedRange ? (() => {
+    const [full0, full1] = view.xDomain
+    const a = view.xs[selectedRange[0]]
+    const b = view.xs[selectedRange[1]]
+    const pad = Math.max((b - a) * ZOOM_CONTEXT, (full1 - full0) * ZOOM_MIN_CONTEXT)
+    const domain: [number, number] = [Math.max(full0, a - pad), Math.min(full1, b + pad)]
+    return { domain, ticks: xTicksIn(domain[0], domain[1], view.xSteps) }
+  })() : null
+  const chartDomain = zoom?.domain ?? view?.xDomain ?? [0, 1]
+  const chartTicks = zoom?.ticks ?? view?.xTicks ?? []
+  const zoomLabel = zoom && tableMode && selectedSeg
+    ? rowLabel(tableMode, selectedSeg, selectedLap!, segments.length, climbThreshold).text
+    : null
   const activeRange: [number, number] | null = activeSeg ? [activeSeg.startIndex, activeSeg.endIndex] : null
   const activeSpan: [number, number] | null = activeRange && view
     ? [view.xs[activeRange[0]], view.xs[activeRange[1]]]
@@ -445,7 +471,7 @@ export function ActivityPage({ onDisconnected }: Props) {
   // A split of the user's within about 1% of the chart's width of sample i
   const nearbySplit = (i: number): number | null => {
     if (!view) return null
-    const tolerance = (view.xDomain[1] - view.xDomain[0]) * 0.01
+    const tolerance = (chartDomain[1] - chartDomain[0]) * 0.01
     let best: number | null = null
     for (const u of userSplits) {
       const dist = Math.abs(view.xs[Math.min(u, view.xs.length - 1)] - view.xs[i])
@@ -506,7 +532,8 @@ export function ActivityPage({ onDisconnected }: Props) {
     }
   }, [menuOpen])
   const elevationShown = showElevation && !!view?.elevation
-  const formatX = view?.useDistance ? (m: number) => `${m / 1000}` : formatTimeTick
+  // Rounded, so zoomed-in ticks like 2.3 km don't print as 2.3000000000000003
+  const formatX = view?.useDistance ? (m: number) => String(Math.round(m / 10) / 100) : formatTimeTick
 
   // Readout for the crosshair position, shared by both charts
   const readout = (() => {
@@ -627,7 +654,7 @@ export function ActivityPage({ onDisconnected }: Props) {
             <StreamChart
               title="Heart rate" unit="bpm" color={HR_COLOR}
               xs={view.xs} ys={view.hrLine!}
-              xDomain={view.xDomain} xTicks={view.xTicks} yTicks={view.hrTicks}
+              xDomain={chartDomain} xTicks={chartTicks} yTicks={view.hrTicks}
               formatX={formatX} formatY={v => String(v)}
               peak={view.hrPeak ?? undefined}
               band={zone2 ? { from: zone2.min, to: zone2.max, label: `HZ2 ${zone2.min}–${zone2.max}` } : undefined}
@@ -647,7 +674,7 @@ export function ActivityPage({ onDisconnected }: Props) {
             <StreamChart
               title="Pace" unit="min/km, faster is up" color={PACE_COLOR}
               xs={view.xs} ys={view.pace} invertY
-              xDomain={view.xDomain} xTicks={view.xTicks} yTicks={view.paceTicks}
+              xDomain={chartDomain} xTicks={chartTicks} yTicks={view.paceTicks}
               formatX={formatX} formatY={formatPace}
               markers={lapMarkers} span={activeSpan} backdrop={elevationShown ? view.elevation : null}
               hoverIndex={shownHover} onHover={setHover} onMenu={openMenu}
@@ -656,7 +683,15 @@ export function ActivityPage({ onDisconnected }: Props) {
             <p className="chart-empty">No pace data for this activity.</p>
           )}
 
-          <div className="chart-xlabel">{view.useDistance ? 'Distance (km)' : 'Elapsed time'}</div>
+          <div className="chart-xlabel">
+            {view.useDistance ? 'Distance (km)' : 'Elapsed time'}
+            {zoomLabel && (
+              <>
+                {' · '}zoomed to {zoomLabel.toLowerCase()}{' · '}
+                <button type="button" className="link-btn" onClick={clearLapSelection}>Show whole run</button>
+              </>
+            )}
+          </div>
         </div>
       )}
 
