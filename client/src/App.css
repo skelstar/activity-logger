@@ -806,3 +806,6 @@ select.input {
 .climb-icon.is-up { stroke: #1a7f37; }
 .climb-icon.is-down { stroke: #c62828; }
 .climb-icon.is-flat { stroke: var(--text); }
+/* The clicked row: it stays highlighted, and the map is zoomed to it */
+.laps-table tbody tr.is-selected td { background: #e4ddd8; font-weight: 600; }
+.laps-table tbody tr.is-selected td.col-emph { background: rgba(244, 114, 48, .2); }
