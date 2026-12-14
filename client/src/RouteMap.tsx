@@ -9,6 +9,7 @@ interface Props {
   expanded: boolean            // the map is in its larger, full-width size
   onToggleExpanded: () => void
   highlight?: [number, number] | null   // sample index range to draw over the route, e.g. the selected lap
+  fitRange?: [number, number] | null    // sample index range to zoom to; null fits the whole route
   /**
    * Right-click (long-press on touch) near the route. passes: the closest sample on each
    * pass of the route through that spot, in time order. isNear: whether a sample is close
@@ -25,15 +26,28 @@ const PASS_GAP = 5
 
 const ROUTE_COLOR = '#fc4c02'
 const INK = '#1a0f0a'
+// The highlighted stretch: a dark blue that stands apart from the orange route
+// and the topo map's colours
+const HIGHLIGHT_COLOR = '#1e3a8a'
+const FIT_PADDING: L.PointExpression = [24, 24]
+// Zooming to a short lap shouldn't go all the way in
+const FIT_MAX_ZOOM = 16
 
 /** The activity's GPS track on an OpenTopoMap base, with a marker that follows the charts' crosshair. */
-export function RouteMap({ latlng, hoverIndex, expanded, onToggleExpanded, highlight, onMenu }: Props) {
+export function RouteMap({ latlng, hoverIndex, expanded, onToggleExpanded, highlight, fitRange, onMenu }: Props) {
   const elRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
   const routeRef = useRef<L.LayerGroup | null>(null)
   const hoverRef = useRef<L.CircleMarker | null>(null)
   const highlightRef = useRef<L.Polyline | null>(null)
   const boundsRef = useRef<L.LatLngBounds | null>(null)
+  // What the view is fitted to: the selected stretch, or else the whole route
+  const fitRef = useRef<L.LatLngBounds | null>(null)
+  const fitView = (animate: boolean) => {
+    const map = mapRef.current
+    const bounds = fitRef.current ?? boundsRef.current
+    if (map && bounds) map.fitBounds(bounds, { padding: FIT_PADDING, maxZoom: FIT_MAX_ZOOM, animate })
+  }
 
   // Create the map once
   useEffect(() => {
@@ -75,8 +89,22 @@ export function RouteMap({ latlng, hoverIndex, expanded, onToggleExpanded, highl
     L.circleMarker(latlng[latlng.length - 1], { radius: 6, color: '#fff', weight: 2, fillColor: INK, fillOpacity: 1 })
       .bindTooltip('Finish').addTo(group)
     boundsRef.current = line.getBounds()
+    fitRef.current = null
     map.fitBounds(boundsRef.current, { padding: [16, 16] })
   }, [latlng])
+
+  // Zoom to the selected stretch, or back out to the whole route
+  const [fitFrom, fitTo] = fitRange ?? [-1, -1]
+  const fittedOnce = useRef(false)
+  useEffect(() => {
+    const points = fitFrom >= 0 ? latlng.slice(fitFrom, fitTo + 1) : []
+    fitRef.current = points.length > 1 ? L.latLngBounds(points) : null
+    // The route effect has already fitted the whole route on first draw
+    if (!fittedOnce.current && !fitRef.current) { fittedOnce.current = true; return }
+    fittedOnce.current = true
+    fitView(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fitFrom, fitTo, latlng])
 
   // Re-fit the route when the map changes size, once the new layout is in place
   useEffect(() => {
@@ -84,7 +112,7 @@ export function RouteMap({ latlng, hoverIndex, expanded, onToggleExpanded, highl
       const map = mapRef.current
       if (!map || !boundsRef.current) return
       map.invalidateSize()
-      map.fitBounds(boundsRef.current, { padding: [16, 16] })
+      fitView(false)
     })
     return () => cancelAnimationFrame(frame)
   }, [expanded])
@@ -147,7 +175,7 @@ export function RouteMap({ latlng, hoverIndex, expanded, onToggleExpanded, highl
     if (!map || hiFrom < 0) return
     const points = latlng.slice(hiFrom, hiTo + 1)
     if (points.length < 2) return
-    highlightRef.current = L.polyline(points, { color: INK, weight: 5, opacity: 0.9, interactive: false }).addTo(map)
+    highlightRef.current = L.polyline(points, { color: HIGHLIGHT_COLOR, weight: 5, opacity: 0.95, interactive: false }).addTo(map)
     hoverRef.current?.bringToFront()
   }, [hiFrom, hiTo, latlng])
 

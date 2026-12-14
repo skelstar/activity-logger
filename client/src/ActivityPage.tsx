@@ -204,16 +204,30 @@ export function ActivityPage({ onDisconnected }: Props) {
   const chooseTable = (m: TableMode) => {
     setPreferredTable(m)
     localStorage.setItem(TABLE_KEY, m)
-    setActiveLap(null)
+    clearLapSelection()
   }
+  // activeLap: the row being pointed at or focused (a preview).
+  // selectedLap: the row clicked, which stays highlighted and zooms the map to it.
   const [activeLap, setActiveLap] = useState<number | null>(null)
+  const [selectedLap, setSelectedLap] = useState<number | null>(null)
+  const clearLapSelection = () => { setActiveLap(null); setSelectedLap(null) }
+  const toggleSelectedLap = (i: number) => {
+    if (selectedLap === i) {
+      // Clicking the selected row again zooms back out; clear the preview too,
+      // since a tap on a phone leaves it set
+      setSelectedLap(null)
+      setActiveLap(null)
+    } else {
+      setSelectedLap(i)
+    }
+  }
   const [userSplits, setUserSplits] = useState<number[]>([])
   const [menu, setMenu] = useState<SplitMenu | null>(null)
   const [climbThreshold, setClimbThreshold] = useState(loadClimbThreshold)
   const changeClimbThreshold = (t: number) => {
     setClimbThreshold(t)
     localStorage.setItem(CLIMB_THRESHOLD_KEY, String(t))
-    setActiveLap(null)
+    clearLapSelection()
   }
 
   // The athlete's HR zones from Strava; only zone 2 is shown
@@ -258,7 +272,7 @@ export function ActivityPage({ onDisconnected }: Props) {
     setLoading(true)
     setError(null)
     setHover(null)
-    setActiveLap(null)
+    clearLapSelection()
     setMenu(null)
     const saved = loadSplits(selectedId)
     setUserSplits(saved)
@@ -395,7 +409,10 @@ export function ActivityPage({ onDisconnected }: Props) {
       auto: tableMode === 'climbs',
     }))
     : undefined
-  const activeSeg = activeLap != null ? segments[activeLap] : undefined
+  const shownLap = activeLap ?? selectedLap
+  const activeSeg = shownLap != null ? segments[shownLap] : undefined
+  const selectedSeg = selectedLap != null ? segments[selectedLap] : undefined
+  const selectedRange: [number, number] | null = selectedSeg ? [selectedSeg.startIndex, selectedSeg.endIndex] : null
   const activeRange: [number, number] | null = activeSeg ? [activeSeg.startIndex, activeSeg.endIndex] : null
   const activeSpan: [number, number] | null = activeRange && view
     ? [view.xs[activeRange[0]], view.xs[activeRange[1]]]
@@ -422,7 +439,7 @@ export function ActivityPage({ onDisconnected }: Props) {
   }
   const removeSplit = (i: number) => {
     saveSplits(userSplits.filter(x => x !== i))
-    setActiveLap(null)
+    clearLapSelection()
   }
 
   // A split of the user's within about 1% of the chart's width of sample i
@@ -449,6 +466,8 @@ export function ActivityPage({ onDisconnected }: Props) {
   // S adds a split at the crosshair, from anywhere on the page
   const onSplitKey = useRef<(e: KeyboardEvent) => void>(() => {})
   onSplitKey.current = (e: KeyboardEvent) => {
+    // Escape drops the selected row and zooms the map back out (the menu, if open, closes first)
+    if (e.key === 'Escape' && !menu && selectedLap != null) { clearLapSelection(); return }
     if (e.key !== 's' && e.key !== 'S') return
     if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
     const t = e.target as HTMLElement | null
@@ -651,6 +670,7 @@ export function ActivityPage({ onDisconnected }: Props) {
                 expanded={mapExpanded}
                 onToggleExpanded={() => setMapExpanded(x => !x)}
                 highlight={activeRange}
+                fitRange={selectedRange}
                 onMenu={openMapMenu}
               />
             </div>
@@ -711,13 +731,17 @@ export function ActivityPage({ onDisconnected }: Props) {
                     return (
                       <tr
                         key={sg.startIndex}
-                        className={`${activeLap === i ? 'is-active' : ''} ${lapAtHover === i ? 'is-current' : ''}`}
+                        className={`${shownLap === i ? 'is-active' : ''} ${selectedLap === i ? 'is-selected' : ''} ${lapAtHover === i ? 'is-current' : ''}`}
+                        aria-selected={selectedLap === i}
                         tabIndex={0}
-                        aria-label={`${label.text}${custom ? ', from your split' : ''}: ${km != null ? `${km} km in ` : ''}${formatDuration(sg.time)}. Shows it on the charts and map.`}
+                        aria-label={`${label.text}${custom ? ', from your split' : ''}: ${km != null ? `${km} km in ` : ''}${formatDuration(sg.time)}. Select it to zoom the map to it.`}
                         onMouseEnter={() => setActiveLap(i)}
                         onFocus={() => setActiveLap(i)}
                         onBlur={() => setActiveLap(null)}
-                        onClick={() => setActiveLap(a => (a === i ? null : i))}
+                        onClick={() => toggleSelectedLap(i)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleSelectedLap(i) }
+                        }}
                       >
                         <td>
                           {label.cell}
@@ -742,7 +766,7 @@ export function ActivityPage({ onDisconnected }: Props) {
                   : tableMode === 'climbs'
                     ? `Cut at the top and bottom of each climb or descent of ${climbThreshold} m or more.`
                     : ''}
-                {' '}Point at a row to see it on the charts and map. Elapsed time, including stops.
+                {' '}Point at a row to see it on the charts and map; click it to zoom the map to it. Elapsed time, including stops.
                 {tableMode === 'laps' && userSplits.length > 0 && (
                   <>
                     {' '}
