@@ -3,8 +3,8 @@ import { StreamChart } from './StreamChart'
 import { RouteMap } from './RouteMap'
 import {
   DECIMAL_STEPS, PACE_STEPS, TIME_STEPS, Streams,
-  SMOOTHING_WINDOW_SEC, formatDuration, formatKm, formatPace, kmSplits, niceTicks, paceSeries, quantile,
-  rollingMean, segmentsAt,
+  SMOOTHING_WINDOW_SEC, formatDuration, formatKm, formatPace, niceTicks, paceSeries, quantile,
+  rollingMean, segmentsAt, climbPivots, kmStarts, Segment,
 } from './streams'
 
 // Series colors: slots 1 and 2 of the validated categorical palette.
@@ -32,13 +32,76 @@ interface Lap {
   maxHr: number | null
 }
 
-type TableMode = 'splits' | 'laps'
+// The tabs of the splits card. Each is a list of segments of the activity:
+// whole kilometres, laps (the watch's plus the user's splits), or climbs.
+type TableMode = 'km' | 'laps' | 'climbs'
+const TABLE_KEY = 'activity.table'
+const TABLE_MODES: TableMode[] = ['km', 'laps', 'climbs']
+const TABLE_LABELS: Record<TableMode, string> = { km: 'Km', laps: 'Laps', climbs: 'Climbs' }
+function loadTableMode(): TableMode {
+  const v = localStorage.getItem(TABLE_KEY) as TableMode | null
+  return v && TABLE_MODES.includes(v) ? v : 'laps'
+}
+// A last kilometre shorter than this isn't worth a row
+const MIN_LAST_KM_M = 50
 
 // Strava zone bounds in bpm; the top zone's max is -1 (open-ended)
 interface HrZone { min: number; max: number }
 
 const SMOOTH_KEY = 'activity.smoothing'
 const ELEVATION_KEY = 'activity.elevation'
+
+// Climbs: the run is cut at each summit and valley between climbs and descents
+// of at least this many metres. Remembered across activities.
+const CLIMB_THRESHOLD_KEY = 'activity.climbThreshold'
+const CLIMB_THRESHOLDS = [10, 25, 50]
+function loadClimbThreshold(): number {
+  const v = Number(localStorage.getItem(CLIMB_THRESHOLD_KEY))
+  return CLIMB_THRESHOLDS.includes(v) ? v : 25
+}
+
+// Why a tab is greyed out
+const NO_TABLE: Record<TableMode, string> = {
+  km: 'No distance data for this activity',
+  laps: 'No laps: press lap on your watch, or right-click a chart to add a split',
+  climbs: 'No elevation data for this activity',
+}
+
+// The first cell of a row: km number (or the last part-km), lap number, or the kind of climb.
+// text is for screen readers.
+function rowLabel(mode: TableMode, sg: Segment, i: number, count: number, climbThreshold: number) {
+  if (mode === 'km') {
+    const partial = i === count - 1 && sg.distance != null && sg.distance < 995
+    const cell = partial ? (sg.distance! / 1000).toFixed(2) : String(i + 1)
+    return { cell, text: `Kilometre ${cell}` }
+  }
+  if (mode === 'laps') return { cell: String(i + 1), text: `Lap ${i + 1}` }
+  const change = sg.elevChange ?? 0
+  const kind = change >= climbThreshold ? 'up' : change <= -climbThreshold ? 'down' : 'flat'
+  return { cell: <ClimbIcon kind={kind} />, text: `${CLIMB_WORDS[kind]} ${i + 1}` }
+}
+
+type ClimbKind = 'up' | 'down' | 'flat'
+const CLIMB_WORDS: Record<ClimbKind, string> = { up: 'Climb', down: 'Descent', flat: 'Rolling section' }
+
+// Up arrow (green), down arrow (red) or equals sign (black): the shapes differ
+// too, so the colour is never the only clue
+function ClimbIcon({ kind }: { kind: ClimbKind }) {
+  return (
+    <svg className={`climb-icon is-${kind}`} width="16" height="16" viewBox="0 0 16 16"
+      role="img" aria-label={CLIMB_WORDS[kind]}>
+      <title>{CLIMB_WORDS[kind]}</title>
+      {kind === 'up' && <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />}
+      {kind === 'down' && <path d="M8 3v10M3.5 8.5 8 13l4.5-4.5" />}
+      {kind === 'flat' && <path d="M3 6h10M3 10h10" />}
+    </svg>
+  )
+}
+
+function formatElevChange(m: number): string {
+  const r = Math.round(m)
+  return r > 0 ? `+${r}` : r < 0 ? `\u2212${-r}` : '0'
+}
 
 // Elevation is drawn behind the lines with no axis of its own. Its lowest point
 // sits a little above the bottom of the plot and its highest at 70% of the
@@ -121,10 +184,21 @@ export function ActivityPage({ onDisconnected }: Props) {
   const [hrZones, setHrZones] = useState<HrZone[] | null>(null)
   const [zonesNeedReconnect, setZonesNeedReconnect] = useState(false)
   const [laps, setLaps] = useState<Lap[] | null>(null)
-  const [tableMode, setTableMode] = useState<TableMode>('splits')
+  const [preferredTable, setPreferredTable] = useState<TableMode>(loadTableMode)
+  const chooseTable = (m: TableMode) => {
+    setPreferredTable(m)
+    localStorage.setItem(TABLE_KEY, m)
+    setActiveLap(null)
+  }
   const [activeLap, setActiveLap] = useState<number | null>(null)
   const [userSplits, setUserSplits] = useState<number[]>([])
   const [menu, setMenu] = useState<SplitMenu | null>(null)
+  const [climbThreshold, setClimbThreshold] = useState(loadClimbThreshold)
+  const changeClimbThreshold = (t: number) => {
+    setClimbThreshold(t)
+    localStorage.setItem(CLIMB_THRESHOLD_KEY, String(t))
+    setActiveLap(null)
+  }
 
   // The athlete's HR zones from Strava; only zone 2 is shown
   useEffect(() => {
@@ -177,10 +251,7 @@ export function ActivityPage({ onDisconnected }: Props) {
       .then(res => (res.ok ? res.json() : null))
       .then((data: { laps: Lap[] } | null) => {
         if (cancelled) return
-        const got = data?.laps ?? null
-        setLaps(got)
-        // An activity with no lap presses comes back as one lap: nothing to show
-        setTableMode((got && got.length > 1) || saved.length ? 'laps' : 'splits')
+        setLaps(data?.laps ?? null)
       })
       .catch(() => { if (!cancelled) setLaps(null) })
     fetch(`/api/strava/activities/${selectedId}/streams`)
@@ -257,30 +328,58 @@ export function ActivityPage({ onDisconnected }: Props) {
       hrLine,
       pace,
       paceTicks,
-      splits: kmSplits(streams),
     }
   }, [streams, xMode, smooth, zone2?.min, zone2?.max])
 
   const selected = activities.find(a => a.id === selectedId)
   const hasRoute = !!streams?.latlng && streams.latlng.length > 1
 
-  // Laps: the watch's lap presses plus the user's own splits, all measured from the streams
+  // The splits card's three lists, all measured from the streams the same way
+  // Laps: the watch's lap presses (a single lap means none) plus the user's own splits
   const watchStarts = useMemo(
     () => (laps && laps.length > 1 ? laps.slice(1).map(l => l.startIndex) : []),
     [laps],
   )
-  const segments = useMemo(
+  const lapSegments = useMemo(
     () => (streams ? segmentsAt(streams, [...watchStarts, ...userSplits]) : []),
     [streams, watchStarts, userSplits],
   )
-  const userSplitSet = new Set(userSplits)
-  const hasLaps = segments.length > 1
-  const showLaps = hasLaps && tableMode === 'laps'
+  const kmSegments = useMemo(() => {
+    if (!streams?.distance) return []
+    const segs = segmentsAt(streams, kmStarts(streams))
+    const tail = segs[segs.length - 1]
+    return segs.length > 1 && tail.distance != null && tail.distance < MIN_LAST_KM_M ? segs.slice(0, -1) : segs
+  }, [streams])
+  // Climbs: cut at the turning points of the smoothed elevation
+  const hasAltitude = !!streams?.altitude && streams.altitude.length === streams.time.length
+  const climbSegments = useMemo(() => {
+    if (!streams || !hasAltitude) return []
+    const pivots = climbPivots(rollingMean(streams.altitude!, streams.time, SMOOTHING_WINDOW_SEC), climbThreshold)
+    return segmentsAt(streams, pivots)
+  }, [streams, hasAltitude, climbThreshold])
 
-  const lapMarkers = showLaps && view
-    ? segments.slice(1).map(sg => ({ x: view.xs[sg.startIndex], custom: userSplitSet.has(sg.startIndex) }))
+  const tableSegments: Record<TableMode, Segment[]> = { km: kmSegments, laps: lapSegments, climbs: climbSegments }
+  const available: Record<TableMode, boolean> = {
+    km: kmSegments.length > 0,
+    laps: lapSegments.length > 1,
+    climbs: hasAltitude,
+  }
+  // The chosen tab, or the first that has something to show
+  const tableMode: TableMode | null = available[preferredTable]
+    ? preferredTable
+    : (['laps', 'km', 'climbs'] as const).find(m => available[m]) ?? null
+  const segments = tableMode ? tableSegments[tableMode] : []
+  const userSplitSet = new Set(userSplits)
+
+  // The chart markers for the tab: lap presses and splits, or climb turning points
+  const lapMarkers = view && (tableMode === 'laps' || tableMode === 'climbs')
+    ? segments.slice(1).map(sg => ({
+      x: view.xs[sg.startIndex],
+      custom: tableMode === 'laps' && userSplitSet.has(sg.startIndex),
+      auto: tableMode === 'climbs',
+    }))
     : undefined
-  const activeSeg = showLaps && activeLap != null ? segments[activeLap] : undefined
+  const activeSeg = activeLap != null ? segments[activeLap] : undefined
   const activeRange: [number, number] | null = activeSeg ? [activeSeg.startIndex, activeSeg.endIndex] : null
   const activeSpan: [number, number] | null = activeRange && view
     ? [view.xs[activeRange[0]], view.xs[activeRange[1]]]
@@ -288,8 +387,8 @@ export function ActivityPage({ onDisconnected }: Props) {
 
   // While the menu is open the crosshair stays where it was opened
   const shownHover = menu ? (menu.removable ?? menu.focus ?? menu.indexes[0]) : hover
-  // The lap under the crosshair, marked in the table
-  const lapAtHover = showLaps && shownHover != null
+  // The row under the crosshair, marked in the table
+  const lapAtHover = shownHover != null
     ? segments.findIndex(sg => shownHover >= sg.startIndex && shownHover < sg.endIndex)
     : -1
 
@@ -303,8 +402,7 @@ export function ActivityPage({ onDisconnected }: Props) {
     if (!streams || i <= 0 || i >= streams.time.length - 1) return
     if (watchStarts.includes(i) || userSplits.includes(i)) return
     saveSplits([...userSplits, i].sort((a, b) => a - b))
-    setTableMode('laps')
-    setActiveLap(null)
+    chooseTable('laps')
   }
   const removeSplit = (i: number) => {
     saveSplits(userSplits.filter(x => x !== i))
@@ -523,7 +621,7 @@ export function ActivityPage({ onDisconnected }: Props) {
         </div>
       )}
 
-      {view && (hasRoute || view.splits.length > 0 || hasLaps) && (
+      {view && (hasRoute || tableMode) && (
         <div className={`activity-row ${mapExpanded ? 'map-expanded' : ''} ${loading ? 'is-loading' : ''}`}>
           {hasRoute && (
             <div className="card map-card">
@@ -537,82 +635,95 @@ export function ActivityPage({ onDisconnected }: Props) {
               />
             </div>
           )}
-          {(view.splits.length > 0 || hasLaps) && (
+          {tableMode && (
             <div className="card splits">
-              {hasLaps ? (
-                <div className="pill-group table-switch" role="group" aria-label="Table">
-                  {(['laps', 'splits'] as const).map(m => (
+              <div className="splits-head">
+                <div className="pill-group table-switch" role="tablist" aria-label="Splits">
+                  {TABLE_MODES.map(m => (
                     <button
                       key={m}
                       type="button"
+                      role="tab"
                       className={`pill ${tableMode === m ? 'active' : ''}`}
-                      aria-pressed={tableMode === m}
-                      disabled={m === 'splits' && !view.splits.length}
-                      onClick={() => { setTableMode(m); setActiveLap(null) }}
+                      aria-selected={tableMode === m}
+                      disabled={!available[m]}
+                      title={available[m] ? undefined : NO_TABLE[m]}
+                      onClick={() => chooseTable(m)}
                     >
-                      {m === 'laps' ? `Laps (${segments.length})` : 'Km splits'}
+                      {TABLE_LABELS[m]}{available[m] && m !== 'km' ? ` (${tableSegments[m].length})` : ''}
                     </button>
                   ))}
                 </div>
-              ) : (
-                <h3 className="splits-title">Splits</h3>
-              )}
+                {tableMode === 'climbs' && (
+                  <label className="climb-select">
+                    At least
+                    <select
+                      className="input"
+                      value={climbThreshold}
+                      onChange={e => changeClimbThreshold(Number(e.target.value))}
+                      title="The smallest climb or descent that counts"
+                    >
+                      {CLIMB_THRESHOLDS.map(t => <option key={t} value={t}>{t} m</option>)}
+                    </select>
+                  </label>
+                )}
+              </div>
 
-              {showLaps ? (
-                <table className="splits-table laps-table" onMouseLeave={() => setActiveLap(null)}>
-                  <thead>
-                    <tr><th>Lap</th><th>km</th><th>Time</th><th>Pace /km</th><th>Avg HR</th></tr>
-                  </thead>
-                  <tbody>
-                    {segments.map((sg, i) => {
-                      const custom = userSplitSet.has(sg.startIndex)
-                      const km = sg.distance != null ? formatKm(sg.distance) : null
-                      return (
-                        <tr
-                          key={sg.startIndex}
-                          className={`${activeLap === i ? 'is-active' : ''} ${lapAtHover === i ? 'is-current' : ''}`}
-                          tabIndex={0}
-                          aria-label={`Lap ${i + 1}${custom ? ', from your split' : ''}: ${km != null ? `${km} km in ` : ''}${formatDuration(sg.time)}. Shows it on the charts and map.`}
-                          onMouseEnter={() => setActiveLap(i)}
-                          onFocus={() => setActiveLap(i)}
-                          onBlur={() => setActiveLap(null)}
-                          onClick={() => setActiveLap(a => (a === i ? null : i))}
-                        >
-                          <td>
-                            {i + 1}
-                            {custom && <span className="lap-tag" title="Your split. Right-click it on a chart to remove it.">split</span>}
-                          </td>
-                          <td>{km ?? '—'}</td>
-                          <td>{formatDuration(sg.time)}</td>
-                          <td>{sg.distance != null && sg.distance >= 10 ? formatPace(sg.time / (sg.distance / 1000)) : '—'}</td>
-                          <td>{sg.avgHr != null ? Math.round(sg.avgHr) : '—'}</td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              ) : (
-                <table className="splits-table">
-                  <thead>
-                    <tr><th>km</th><th>Time</th><th>Pace /km</th><th>Avg HR</th></tr>
-                  </thead>
-                  <tbody>
-                    {view.splits.map(s => (
-                      <tr key={s.label}>
-                        <td>{s.label}</td>
-                        <td>{formatDuration(s.time)}</td>
-                        <td>{formatPace(s.pace)}</td>
-                        <td>{s.avgHr != null ? Math.round(s.avgHr) : '—'}</td>
+              <table className="splits-table laps-table" role="tabpanel" onMouseLeave={() => setActiveLap(null)}>
+                <thead>
+                  <tr>
+                    <th>{tableMode === 'km' ? 'km' : tableMode === 'laps' ? 'Lap' : 'Climb'}</th>
+                    {tableMode !== 'km' && <th>km</th>}
+                    <th>Time</th><th>Pace /km</th>
+                    <th className={tableMode === 'climbs' ? 'col-emph' : undefined}>Avg HR</th>
+                    {hasAltitude && <th title="Elevation change">Elev m</th>}
+                    {tableMode === 'climbs' && <th title="Average grade">Grade</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {segments.map((sg, i) => {
+                    const custom = tableMode === 'laps' && userSplitSet.has(sg.startIndex)
+                    const km = sg.distance != null ? formatKm(sg.distance) : null
+                    const label = rowLabel(tableMode, sg, i, segments.length, climbThreshold)
+                    const grade = sg.distance && sg.elevChange != null && sg.distance >= 50
+                      ? (sg.elevChange / sg.distance) * 100
+                      : null
+                    return (
+                      <tr
+                        key={sg.startIndex}
+                        className={`${activeLap === i ? 'is-active' : ''} ${lapAtHover === i ? 'is-current' : ''}`}
+                        tabIndex={0}
+                        aria-label={`${label.text}${custom ? ', from your split' : ''}: ${km != null ? `${km} km in ` : ''}${formatDuration(sg.time)}. Shows it on the charts and map.`}
+                        onMouseEnter={() => setActiveLap(i)}
+                        onFocus={() => setActiveLap(i)}
+                        onBlur={() => setActiveLap(null)}
+                        onClick={() => setActiveLap(a => (a === i ? null : i))}
+                      >
+                        <td>
+                          {label.cell}
+                          {custom && <span className="lap-tag" title="Your split. Right-click it on a chart to remove it.">split</span>}
+                        </td>
+                        {tableMode !== 'km' && <td>{km ?? '—'}</td>}
+                        <td>{formatDuration(sg.time)}</td>
+                        <td>{sg.distance != null && sg.distance >= 10 ? formatPace(sg.time / (sg.distance / 1000)) : '—'}</td>
+                        <td className={tableMode === 'climbs' ? 'col-emph' : undefined}>
+                          {sg.avgHr != null ? Math.round(sg.avgHr) : '—'}
+                        </td>
+                        {hasAltitude && <td>{sg.elevChange != null ? formatElevChange(sg.elevChange) : '—'}</td>}
+                        {tableMode === 'climbs' && <td>{grade != null ? `${grade.toFixed(1)}%` : '—'}</td>}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
+                    )
+                  })}
+                </tbody>
+              </table>
               <p className="splits-note">
-                {showLaps
-                  ? `${watchStarts.length ? 'Laps from your watch' : 'Laps'}${userSplits.length ? ' and your splits' : ''}. Point at a lap to see it on the charts and map. Elapsed time, including stops.`
-                  : 'Elapsed time, including stops.'}
-                {userSplits.length > 0 && (
+                {tableMode === 'laps'
+                  ? `${watchStarts.length ? 'Laps from your watch' : 'Laps'}${userSplits.length ? `${watchStarts.length ? ' and' : ' from'} your splits` : ''}.`
+                  : tableMode === 'climbs'
+                    ? `Cut at the top and bottom of each climb or descent of ${climbThreshold} m or more.`
+                    : ''}
+                {' '}Point at a row to see it on the charts and map. Elapsed time, including stops.
+                {tableMode === 'laps' && userSplits.length > 0 && (
                   <>
                     {' '}
                     <button type="button" className="link-btn" onClick={() => saveSplits([])}>

@@ -766,3 +766,38 @@ select.input {
   color: var(--text-muted);
   margin: -.25rem 0 .4rem;
 }
+
+/* Laps card header: the Laps / Km splits switch, and the climb-split threshold */
+.splits-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-bottom: .5rem;
+}
+.splits-head .table-switch, .splits-head .splits-title { margin-bottom: 0; }
+.climb-select {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  font-size: .75rem;
+  color: var(--text-muted);
+}
+.climb-select select { width: auto; min-width: 5.5rem; padding: .25rem 1.9rem .25rem .6rem; font-size: .8rem; }
+/* Climb/descent turning points: longer dashes than the watch's laps */
+.chart-marker.is-auto { stroke: var(--text); stroke-dasharray: 6 3; opacity: .6; }
+/* The climbs table has seven columns: on a phone, tighten it, and if it still
+   doesn't fit, scroll it inside its card rather than widening the page */
+.card.splits { min-width: 0; overflow-x: auto; }
+@media (max-width: 480px) {
+  .splits-table th, .splits-table td { padding-left: .3rem; padding-right: .3rem; }
+}
+/* Climbs: average HR is the column to compare, so it's bold on a faint HR-orange tint */
+.splits-table .col-emph { font-weight: 700; background: rgba(244, 114, 48, .08); }
+.splits-table th.col-emph { color: var(--text); }
+.laps-table tbody tr.is-active td.col-emph { background: rgba(244, 114, 48, .16); }
+.climb-icon { display: block; fill: none; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+.climb-icon.is-up { stroke: #1a7f37; }
+.climb-icon.is-down { stroke: #c62828; }
+.climb-icon.is-flat { stroke: var(--text); }
