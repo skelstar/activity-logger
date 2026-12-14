@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { nearestIndex } from './streams'
+import { attachLongPress } from './longPress'
 
 interface Props {
   title: string
@@ -19,7 +20,8 @@ interface Props {
   span?: [number, number] | null   // an x range to shade, e.g. the selected lap
   hoverIndex: number | null
   onHover: (i: number | null) => void
-  onMenu?: (i: number, clientX: number, clientY: number) => void   // right-click (or the menu key) at a sample
+  // right-click, the menu key, or press-and-hold on a touch screen (touch: true) at a sample
+  onMenu?: (i: number, clientX: number, clientY: number, touch?: boolean) => void
 }
 
 const HEIGHT = 170
@@ -94,6 +96,22 @@ export function StreamChart(p: Props) {
     const x = x0 + ((clientX - rect.left - M.left) / (plotW || 1)) * (x1 - x0)
     return nearestIndex(p.xs, Math.min(x1, Math.max(x0, x)))
   }
+
+  // Press-and-hold opens the menu on touch screens
+  const longPressRef = useRef<(x: number, y: number) => void>(() => {})
+  longPressRef.current = (x, y) => {
+    const el = wrapRef.current
+    if (!p.onMenu || !el) return
+    const i = pointerToIndex(x, el)
+    p.onHover(i)
+    p.onMenu(i, x, y, true)
+  }
+  const hasMenu = !!p.onMenu
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el || !hasMenu) return
+    return attachLongPress(el, (x, y) => longPressRef.current(x, y))
+  }, [hasMenu])
 
   const onKey = (e: React.KeyboardEvent) => {
     const n = p.xs.length

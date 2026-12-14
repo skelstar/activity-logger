@@ -41,6 +41,18 @@ const SMOOTH_KEY = 'activity.smoothing'
 
 // Splits the user adds are kept in this browser, per activity: Strava's API can't write laps
 const splitsKey = (activityId: number) => `activity.splits.${activityId}`
+// Where the menu goes: at the pointer for a right-click; for a press-and-hold, centred
+// above the finger (or below it, near the top of the screen) so the finger doesn't hide it
+const MENU_WIDTH = 190
+function menuPosition(m: SplitMenu): React.CSSProperties {
+  const options = m.removable != null ? 1 : m.indexes.length
+  const height = options * 38 + 10
+  const clampX = (x: number) => Math.max(8, Math.min(x, window.innerWidth - MENU_WIDTH - 8))
+  if (!m.touch) return { left: clampX(m.x), top: Math.min(m.y, window.innerHeight - height - 8) }
+  const above = m.y - 24 - height
+  return { left: clampX(m.x - MENU_WIDTH / 2), top: above >= 8 ? above : m.y + 24 }
+}
+
 function loadSplits(activityId: number): number[] {
   try {
     const v = JSON.parse(localStorage.getItem(splitsKey(activityId)) ?? '[]')
@@ -53,7 +65,8 @@ function loadSplits(activityId: number): number[] {
 // The right-click menu: the sample(s) it offers to split at (the map can offer one per pass
 // of the route), and a split of the user's close enough to remove instead
 // focus: the option being pointed at, shown on the charts and map
-interface SplitMenu { indexes: number[]; x: number; y: number; removable: number | null; focus?: number }
+// touch: opened by press-and-hold, so it sits above the finger instead of under it
+interface SplitMenu { indexes: number[]; x: number; y: number; removable: number | null; focus?: number; touch?: boolean }
 
 interface Props {
   onDisconnected: () => void
@@ -283,10 +296,11 @@ export function ActivityPage({ onDisconnected }: Props) {
   const whereLabel = (i: number) => streams?.distance
     ? `${formatKm(streams.distance[i])} km`
     : formatDuration(streams?.time[i] ?? 0)
-  const openMenu = (i: number, x: number, y: number) => setMenu({ indexes: [i], x, y, removable: nearbySplit(i) })
-  const openMapMenu = (passes: number[], x: number, y: number, isNear: (i: number) => boolean) => {
+  const openMenu = (i: number, x: number, y: number, touch?: boolean) =>
+    setMenu({ indexes: [i], x, y, removable: nearbySplit(i), touch })
+  const openMapMenu = (passes: number[], x: number, y: number, isNear: (i: number) => boolean, touch?: boolean) => {
     const removable = userSplits.find(isNear) ?? null
-    setMenu({ indexes: passes, x, y, removable })
+    setMenu({ indexes: passes, x, y, removable, touch })
   }
 
   // S adds a split at the crosshair, from anywhere on the page
@@ -307,24 +321,28 @@ export function ActivityPage({ onDisconnected }: Props) {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  // Close the menu on Escape, a click elsewhere, scrolling or resizing
+  // Close the menu on Escape, a click elsewhere, scrolling the page or resizing.
+  // A little scroll is allowed: a held finger can nudge the page as it lifts.
   const menuRef = useRef<HTMLDivElement>(null)
+  const menuOpen = menu != null
   useEffect(() => {
-    if (!menu) return
+    if (!menuOpen) return
     const close = () => setMenu(null)
+    const scrollStart = window.scrollY
+    const onScroll = () => { if (Math.abs(window.scrollY - scrollStart) > 40) close() }
     const onDown = (e: PointerEvent) => { if (!menuRef.current?.contains(e.target as Node)) close() }
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
     window.addEventListener('pointerdown', onDown)
     window.addEventListener('keydown', onKey)
-    window.addEventListener('scroll', close, true)
+    window.addEventListener('scroll', onScroll)
     window.addEventListener('resize', close)
     return () => {
       window.removeEventListener('pointerdown', onDown)
       window.removeEventListener('keydown', onKey)
-      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('scroll', onScroll)
       window.removeEventListener('resize', close)
     }
-  }, [menu])
+  }, [menuOpen])
   const formatX = view?.useDistance ? (m: number) => `${m / 1000}` : formatTimeTick
 
   // Readout for the crosshair position, shared by both charts
@@ -561,7 +579,7 @@ export function ActivityPage({ onDisconnected }: Props) {
           className="split-menu"
           role="menu"
           aria-label="Split"
-          style={{ left: Math.min(menu.x, window.innerWidth - 190), top: Math.min(menu.y, window.innerHeight - 100) }}
+          style={menuPosition(menu)}
         >
           {menu.removable == null ? (
             menu.indexes.map((i, k) => (

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
+import { attachLongPress } from './longPress'
 
 interface Props {
   latlng: [number, number][]
@@ -13,11 +14,12 @@ interface Props {
    * pass of the route through that spot, in time order. isNear: whether a sample is close
    * enough to the click to count as clicked.
    */
-  onMenu?: (passes: number[], clientX: number, clientY: number, isNear: (i: number) => boolean) => void
+  onMenu?: (passes: number[], clientX: number, clientY: number, isNear: (i: number) => boolean, touch?: boolean) => void
 }
 
-// How close to the route a right-click must be, in pixels
+// How close to the route a right-click must be, in pixels; a finger gets more room
 const PICK_RADIUS = 16
+const TOUCH_PICK_RADIUS = 28
 // Samples this far apart in a run of nearby points count as separate passes
 const PASS_GAP = 5
 
@@ -92,17 +94,17 @@ export function RouteMap({ latlng, hoverIndex, expanded, onToggleExpanded, highl
   onMenuRef.current = onMenu
   useEffect(() => {
     const map = mapRef.current
-    if (!map) return
-    const onContext = (e: L.LeafletMouseEvent) => {
+    const el = elRef.current
+    if (!map || !el) return
+    const pick = (click: L.Point, clientX: number, clientY: number, touch: boolean) => {
       const handler = onMenuRef.current
       if (!handler) return
-      e.originalEvent.preventDefault()
-      const click = e.containerPoint
+      const radius = touch ? TOUCH_PICK_RADIUS : PICK_RADIUS
       const distTo = (i: number) => map.latLngToContainerPoint(latlng[i]).distanceTo(click)
       const near: { i: number; d: number }[] = []
       for (let i = 0; i < latlng.length; i++) {
         const d = distTo(i)
-        if (d <= PICK_RADIUS) near.push({ i, d })
+        if (d <= radius) near.push({ i, d })
       }
       if (!near.length) return
       // Group consecutive nearby samples into passes, keeping the closest of each
@@ -117,10 +119,23 @@ export function RouteMap({ latlng, hoverIndex, expanded, onToggleExpanded, highl
           best = cur
         }
       }
-      handler(passes, e.originalEvent.clientX, e.originalEvent.clientY, i => i < latlng.length && distTo(i) <= PICK_RADIUS)
+      handler(passes, clientX, clientY, i => i < latlng.length && distTo(i) <= radius, touch)
+    }
+    // Mouse: Leaflet's right-click. Touch: press-and-hold, timed by attachLongPress,
+    // which also stops Leaflet's own (Safari-only) long-press from firing as well
+    const onContext = (e: L.LeafletMouseEvent) => {
+      e.originalEvent.preventDefault()
+      pick(e.containerPoint, e.originalEvent.clientX, e.originalEvent.clientY, false)
     }
     map.on('contextmenu', onContext)
-    return () => { map.off('contextmenu', onContext) }
+    const detach = attachLongPress(el, (x, y) => {
+      const rect = el.getBoundingClientRect()
+      pick(L.point(x - rect.left, y - rect.top), x, y, true)
+    })
+    return () => {
+      map.off('contextmenu', onContext)
+      detach()
+    }
   }, [latlng])
 
   // Draw the highlighted stretch over the route, under the hover marker
