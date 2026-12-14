@@ -746,3 +746,11 @@ select.input {
   font-family: inherit;
   cursor: pointer;
 }
+
+/* Press-and-hold on the charts and map opens the split menu: keep the
+   browser's text selection and iOS link callout out of the way */
+.chart-wrap, .route-map {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
