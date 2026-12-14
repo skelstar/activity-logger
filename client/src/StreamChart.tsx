@@ -15,10 +15,11 @@ interface Props {
   formatY: (y: number) => string
   peak?: { index: number; label: string }   // a sample to mark and label, e.g. max HR
   band?: { from: number; to: number; label: string }   // a y range to shade, e.g. HR zone 2
-  markers?: number[]           // x positions to mark with a hairline, e.g. lap starts
+  markers?: { x: number; custom?: boolean }[]   // x positions to mark with a hairline, e.g. lap starts; custom = added by the user
   span?: [number, number] | null   // an x range to shade, e.g. the selected lap
   hoverIndex: number | null
   onHover: (i: number | null) => void
+  onMenu?: (i: number, clientX: number, clientY: number) => void   // right-click (or the menu key) at a sample
 }
 
 const HEIGHT = 170
@@ -153,12 +154,21 @@ export function StreamChart(p: Props) {
             className="chart-svg"
             tabIndex={0}
             role="img"
-            aria-label={`${p.title} line chart.${p.peak ? ` ${p.peak.label}.` : ''}${p.band ? ` Shaded band: ${p.band.label}.` : ''} Use the arrow keys to read values.`}
+            aria-label={`${p.title} line chart.${p.peak ? ` ${p.peak.label}.` : ''}${p.band ? ` Shaded band: ${p.band.label}.` : ''} Use the arrow keys to read values${p.onMenu ? ', and S or the menu key to add a split' : ''}.`}
             onPointerMove={e => p.onHover(pointerToIndex(e.clientX, e.currentTarget))}
             onPointerDown={e => p.onHover(pointerToIndex(e.clientX, e.currentTarget))}
             onPointerLeave={e => { if (e.pointerType === 'mouse') p.onHover(null) }}
             onKeyDown={onKey}
             onBlur={() => p.onHover(null)}
+            onContextMenu={p.onMenu && (e => {
+              e.preventDefault()
+              // The keyboard's menu key fires this with no pointer position: use the crosshair
+              const fromKeyboard = e.clientX === 0 && e.clientY === 0
+              const i = fromKeyboard ? p.hoverIndex : pointerToIndex(e.clientX, e.currentTarget)
+              if (i == null) return
+              const rect = e.currentTarget.getBoundingClientRect()
+              p.onMenu!(i, fromKeyboard ? rect.left + sx(p.xs[i]) : e.clientX, fromKeyboard ? rect.top + M.top : e.clientY)
+            })}
           >
             <defs>
               <clipPath id={clipId}>
@@ -195,7 +205,8 @@ export function StreamChart(p: Props) {
             )}
 
             {p.markers?.map(m => (
-              <line key={`m${m}`} className="chart-marker" x1={sx(m)} x2={sx(m)} y1={M.top} y2={M.top + plotH} />
+              <line key={`m${m.x}`} className={`chart-marker ${m.custom ? 'is-custom' : ''}`}
+                x1={sx(m.x)} x2={sx(m.x)} y1={M.top} y2={M.top + plotH} />
             ))}
 
             <path d={path} fill="none" stroke={p.color} strokeWidth={2}

@@ -136,3 +136,42 @@ export function rollingMean(values: (number | null)[], time: number[], windowSec
   }
   return out
 }
+
+export interface Segment {
+  startIndex: number
+  endIndex: number             // the next segment's start, or the last sample
+  distance: number | null      // null without a distance stream
+  time: number                 // elapsed seconds, including stops
+  avgHr: number | null
+}
+
+/**
+ * Cut the activity at the given sample indexes (each one starts a new
+ * segment) and measure each piece the same way as kmSplits.
+ */
+export function segmentsAt(s: Streams, starts: number[]): Segment[] {
+  const { time, distance, heartrate } = s
+  const last = time.length - 1
+  if (last < 1) return []
+  const cuts = [...new Set(starts.filter(i => i > 0 && i < last))].sort((a, b) => a - b)
+  const bounds = [0, ...cuts, last]
+  const out: Segment[] = []
+  for (let k = 0; k < bounds.length - 1; k++) {
+    const start = bounds[k]
+    const end = bounds[k + 1]
+    let avgHr: number | null = null
+    if (heartrate && end > start) {
+      let sum = 0
+      for (let i = start + 1; i <= end; i++) sum += heartrate[i]
+      avgHr = sum / (end - start)
+    }
+    out.push({
+      startIndex: start,
+      endIndex: end,
+      distance: distance ? distance[end] - distance[start] : null,
+      time: time[end] - time[start],
+      avgHr,
+    })
+  }
+  return out
+}
