@@ -75,41 +75,6 @@ export function nearestIndex(xs: number[], x: number): number {
   return Math.abs(xs[hi] - x) < Math.abs(xs[lo] - x) ? hi : lo
 }
 
-export interface Split {
-  label: string        // "1", "2", … or "0.43" for a final partial km
-  distance: number     // metres covered in this split
-  time: number         // elapsed seconds, stops included
-  pace: number         // seconds per km
-  avgHr: number | null
-}
-
-/** Per-km splits using elapsed time. A final partial split under 50 m is dropped. */
-export function kmSplits(s: Streams): Split[] {
-  const { time, distance, heartrate } = s
-  if (!distance || distance.length < 2) return []
-  const out: Split[] = []
-  let start = 0
-  const push = (end: number, label: string) => {
-    const d = distance[end] - distance[start]
-    const t = time[end] - time[start]
-    let hr: number | null = null
-    if (heartrate) {
-      let sum = 0
-      for (let i = start + 1; i <= end; i++) sum += heartrate[i]
-      hr = end > start ? sum / (end - start) : null
-    }
-    out.push({ label, distance: d, time: t, pace: d > 0 ? t / (d / 1000) : 0, avgHr: hr })
-    start = end
-  }
-  for (let i = 1; i < distance.length; i++) {
-    if (distance[i] >= (out.length + 1) * 1000) push(i, String(out.length + 1))
-  }
-  const last = distance.length - 1
-  const rest = distance[last] - distance[start]
-  if (rest >= 50) push(last, (rest / 1000).toFixed(2))
-  return out
-}
-
 /** Seconds in the rolling window used when smoothing is on. */
 export const SMOOTHING_WINDOW_SEC = 30
 
@@ -144,6 +109,7 @@ export interface Segment {
   distance: number | null      // null without a distance stream
   time: number                 // elapsed seconds, including stops
   avgHr: number | null
+  elevChange: number | null    // metres, end minus start; null without altitude
 }
 
 /**
@@ -151,7 +117,7 @@ export interface Segment {
  * segment) and measure each piece the same way as kmSplits.
  */
 export function segmentsAt(s: Streams, starts: number[]): Segment[] {
-  const { time, distance, heartrate } = s
+  const { time, distance, heartrate, altitude } = s
   const last = time.length - 1
   if (last < 1) return []
   const cuts = [...new Set(starts.filter(i => i > 0 && i < last))].sort((a, b) => a - b)
@@ -172,7 +138,53 @@ export function segmentsAt(s: Streams, starts: number[]): Segment[] {
       distance: distance ? distance[end] - distance[start] : null,
       time: time[end] - time[start],
       avgHr,
+      elevChange: altitude && altitude.length === time.length ? altitude[end] - altitude[start] : null,
     })
+  }
+  return out
+}
+
+/**
+ * Turning points of the elevation profile: the summits and valleys between
+ * climbs and descents of at least thresholdM metres. Smaller bumps are
+ * ignored. Pass smoothed altitude, so GPS jitter doesn't add up.
+ * Returns sample indexes, in order, not including the first or last sample.
+ */
+export function climbPivots(altitude: (number | null)[], thresholdM: number): number[] {
+  const pivots: number[] = []
+  let dir: 0 | 1 | -1 = 0       // 1 climbing, -1 descending, 0 not yet known
+  let hi = -1                   // the highest and lowest points of the current leg
+  let lo = -1
+  let first = -1                // the first sample with data: never a turning point
+  for (let i = 0; i < altitude.length; i++) {
+    const v = altitude[i]
+    if (v == null) continue
+    if (hi < 0) { hi = lo = first = i; continue }
+    if (v > altitude[hi]!) hi = i
+    if (v < altitude[lo]!) lo = i
+    if (dir >= 0 && altitude[hi]! - v >= thresholdM) {
+      // Came down far enough from the high point: it was a summit
+      if (hi !== first) pivots.push(hi)
+      dir = -1
+      lo = i
+    } else if (dir <= 0 && v - altitude[lo]! >= thresholdM) {
+      // Came up far enough from the low point: it was a valley
+      if (lo !== first) pivots.push(lo)
+      dir = 1
+      hi = i
+    }
+  }
+  const last = altitude.length - 1
+  return pivots.filter(i => i > 0 && i < last)
+}
+
+/** The sample index where each whole kilometre after the first begins. */
+export function kmStarts(s: Streams): number[] {
+  const d = s.distance
+  if (!d) return []
+  const out: number[] = []
+  for (let i = 1; i < d.length; i++) {
+    if (d[i] >= (out.length + 1) * 1000) out.push(i)
   }
   return out
 }

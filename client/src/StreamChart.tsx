@@ -16,7 +16,8 @@ interface Props {
   formatY: (y: number) => string
   peak?: { index: number; label: string }   // a sample to mark and label, e.g. max HR
   band?: { from: number; to: number; label: string }   // a y range to shade, e.g. HR zone 2
-  markers?: { x: number; custom?: boolean }[]   // x positions to mark with a hairline, e.g. lap starts; custom = added by the user
+  // x positions to mark with a hairline, e.g. lap starts; custom = added by the user, auto = a climb/descent turning point
+  markers?: { x: number; custom?: boolean; auto?: boolean }[]
   span?: [number, number] | null   // an x range to shade, e.g. the selected lap
   // A grey silhouette behind the line, e.g. elevation, with no axis of its own:
   // lo sits at the bottom of the plot and hi at the top
@@ -252,7 +253,7 @@ export function StreamChart(p: Props) {
             )}
 
             {p.markers?.map(m => (
-              <line key={`m${m.x}`} className={`chart-marker ${m.custom ? 'is-custom' : ''}`}
+              <line key={`m${m.x}`} className={`chart-marker ${m.custom ? 'is-custom' : m.auto ? 'is-auto' : ''}`}
                 x1={sx(m.x)} x2={sx(m.x)} y1={M.top} y2={M.top + plotH} />
             ))}
 
