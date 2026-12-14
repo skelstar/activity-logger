@@ -38,6 +38,15 @@ type TableMode = 'splits' | 'laps'
 interface HrZone { min: number; max: number }
 
 const SMOOTH_KEY = 'activity.smoothing'
+const ELEVATION_KEY = 'activity.elevation'
+
+// Elevation is drawn behind the lines with no axis of its own. Its lowest point
+// sits a little above the bottom of the plot and its highest at 70% of the
+// height, leaving the top clear for the line. A flat run is drawn as if it had
+// at least this much climb, so a few metres of noise don't look like hills.
+const ELEVATION_MIN_RANGE_M = 40
+const ELEVATION_TOP = 0.7
+const ELEVATION_BASE = 0.06
 
 // Splits the user adds are kept in this browser, per activity: Strava's API can't write laps
 const splitsKey = (activityId: number) => `activity.splits.${activityId}`
@@ -97,6 +106,13 @@ export function ActivityPage({ onDisconnected }: Props) {
   const toggleSmooth = () => {
     setSmooth(on => {
       localStorage.setItem(SMOOTH_KEY, on ? 'off' : 'on')
+      return !on
+    })
+  }
+  const [showElevation, setShowElevation] = useState(() => localStorage.getItem(ELEVATION_KEY) !== 'off')
+  const toggleElevation = () => {
+    setShowElevation(on => {
+      localStorage.setItem(ELEVATION_KEY, on ? 'off' : 'on')
       return !on
     })
   }
@@ -218,8 +234,21 @@ export function ActivityPage({ onDisconnected }: Props) {
       ? paceSeries(rollingMean(streams.velocity, time, SMOOTHING_WINDOW_SEC).map(v => v ?? 0))
       : rawPace
 
+    let elevation: { ys: number[]; lo: number; hi: number; min: number; max: number } | null = null
+    const alt = streams.altitude
+    if (alt && alt.length === xs.length) {
+      const min = Math.min(...alt)
+      const max = Math.max(...alt)
+      const range = Math.max(max - min, ELEVATION_MIN_RANGE_M)
+      // Solve for the plot's bottom (lo) and top (hi) in metres
+      const span = range / (ELEVATION_TOP - ELEVATION_BASE)
+      const lo = min - ELEVATION_BASE * span
+      elevation = { ys: alt, lo, hi: lo + span, min, max }
+    }
+
     return {
       useDistance,
+      elevation,
       xs,
       xDomain: [0, xMax] as [number, number],
       xTicks: xTicksFor(xMax, useDistance ? DECIMAL_STEPS.map(s => s * 1000) : TIME_STEPS),
@@ -343,6 +372,7 @@ export function ActivityPage({ onDisconnected }: Props) {
       window.removeEventListener('resize', close)
     }
   }, [menuOpen])
+  const elevationShown = showElevation && !!view?.elevation
   const formatX = view?.useDistance ? (m: number) => `${m / 1000}` : formatTimeTick
 
   // Readout for the crosshair position, shared by both charts
@@ -357,6 +387,7 @@ export function ActivityPage({ onDisconnected }: Props) {
       ].filter(Boolean).join(' · '),
       hr: hr != null ? `${Math.round(hr)} bpm` : '—',
       pace: pace != null ? `${formatPace(pace)} /km` : 'stopped',
+      elevation: view.elevation && showElevation ? `${Math.round(view.elevation.ys[shownHover])} m` : null,
     }
   })()
 
@@ -403,6 +434,16 @@ export function ActivityPage({ onDisconnected }: Props) {
         >
           Smoothing
         </button>
+        <button
+          type="button"
+          className={`pill ${showElevation && view?.elevation ? 'active' : ''}`}
+          aria-pressed={showElevation && !!view?.elevation}
+          disabled={!!view && !view.elevation}
+          title={view && !view.elevation ? 'No elevation data for this activity' : 'Show elevation behind the charts'}
+          onClick={toggleElevation}
+        >
+          Elevation
+        </button>
       </div>
 
       {error && <div className="strava-modal-error">{error}</div>}
@@ -410,6 +451,12 @@ export function ActivityPage({ onDisconnected }: Props) {
       {view && (
         <div className={`card charts ${loading ? 'is-loading' : ''}`}>
           {selected && <h2 className="charts-title">{selected.name}</h2>}
+          {elevationShown && (
+            <p className="chart-meta">
+              <span className="readout-key elevation-key" />
+              Grey: elevation, {Math.round(view.elevation!.min)}–{Math.round(view.elevation!.max)} m
+            </p>
+          )}
 
           <div className="chart-readout" aria-live="polite">
             {readout ? (
@@ -427,6 +474,12 @@ export function ActivityPage({ onDisconnected }: Props) {
                     <strong>{readout.pace}</strong> pace
                   </span>
                 )}
+                {readout.elevation && (
+                  <span className="readout-item">
+                    <span className="readout-key elevation-key" />
+                    <strong>{readout.elevation}</strong> elev
+                  </span>
+                )}
               </>
             ) : (
               <span className="readout-hint">Hover or drag across the charts to read values. Right-click a chart or the map, or press S, to add a split.</span>
@@ -441,7 +494,7 @@ export function ActivityPage({ onDisconnected }: Props) {
               formatX={formatX} formatY={v => String(v)}
               peak={view.hrPeak ?? undefined}
               band={zone2 ? { from: zone2.min, to: zone2.max, label: `HZ2 ${zone2.min}–${zone2.max}` } : undefined}
-              markers={lapMarkers} span={activeSpan}
+              markers={lapMarkers} span={activeSpan} backdrop={elevationShown ? view.elevation : null}
               hoverIndex={shownHover} onHover={setHover} onMenu={openMenu}
             />
           ) : (
@@ -459,7 +512,7 @@ export function ActivityPage({ onDisconnected }: Props) {
               xs={view.xs} ys={view.pace} invertY
               xDomain={view.xDomain} xTicks={view.xTicks} yTicks={view.paceTicks}
               formatX={formatX} formatY={formatPace}
-              markers={lapMarkers} span={activeSpan}
+              markers={lapMarkers} span={activeSpan} backdrop={elevationShown ? view.elevation : null}
               hoverIndex={shownHover} onHover={setHover} onMenu={openMenu}
             />
           ) : (

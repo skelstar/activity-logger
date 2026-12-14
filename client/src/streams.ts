@@ -5,6 +5,7 @@ export interface Streams {
   distance: number[] | null     // metres
   heartrate: number[] | null    // bpm
   velocity: number[] | null     // m/s (Strava's velocity_smooth)
+  altitude: number[] | null     // metres above sea level
   latlng: [number, number][] | null   // GPS track; null for treadmill / indoor
 }
 

@@ -754,3 +754,15 @@ select.input {
   -webkit-user-select: none;
   user-select: none;
 }
+
+/* Elevation behind the HR and pace lines: neutral grey, so it reads as context */
+.chart-backdrop { fill: #8a7f79; fill-opacity: .22; }
+.elevation-key { background: #8a7f79; opacity: .45; height: 8px; border-radius: 2px; }
+.chart-meta {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  font-size: .75rem;
+  color: var(--text-muted);
+  margin: -.25rem 0 .4rem;
+}
