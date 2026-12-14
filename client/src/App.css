@@ -320,6 +320,59 @@
 /* The selected lap on the charts, and the lap boundaries: neutral, under the lines */
 .chart-span { fill: var(--text); fill-opacity: .07; }
 .chart-marker { stroke: var(--text-muted); stroke-width: 1; stroke-dasharray: 2 3; opacity: .55; }
+/* The user's own splits: solid, darker, so they read apart from the watch's laps */
+.chart-marker.is-custom { stroke: var(--text); stroke-width: 1.5; stroke-dasharray: none; opacity: .8; }
+.lap-tag {
+  margin-left: .4rem;
+  padding: 0 .3rem;
+  font-size: .65rem;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  vertical-align: 1px;
+}
+.link-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--primary);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* Right-click menu on the charts */
+.split-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 170px;
+  padding: .25rem;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 6px 20px rgba(26, 15, 10, .16);
+}
+.split-menu button {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  padding: .45rem .6rem;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  font: inherit;
+  font-size: .85rem;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.split-menu button:hover:not(:disabled), .split-menu button:focus-visible { background: #f7ece6; outline: none; }
+.split-menu button:disabled { color: var(--text-muted); cursor: default; }
+.split-menu-where { font-size: .75rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .placeholder-title { font-size: 1.1rem; margin-bottom: .35rem; }
 .placeholder-text { color: var(--text-muted); font-size: .9rem; }
 

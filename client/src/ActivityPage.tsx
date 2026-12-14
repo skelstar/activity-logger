@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { StreamChart } from './StreamChart'
 import { RouteMap } from './RouteMap'
 import {
   DECIMAL_STEPS, PACE_STEPS, TIME_STEPS, Streams,
   SMOOTHING_WINDOW_SEC, formatDuration, formatKm, formatPace, kmSplits, niceTicks, paceSeries, quantile,
-  rollingMean,
+  rollingMean, segmentsAt,
 } from './streams'
 
 // Series colors: slots 1 and 2 of the validated categorical palette.
@@ -38,6 +38,20 @@ type TableMode = 'splits' | 'laps'
 interface HrZone { min: number; max: number }
 
 const SMOOTH_KEY = 'activity.smoothing'
+
+// Splits the user adds are kept in this browser, per activity: Strava's API can't write laps
+const splitsKey = (activityId: number) => `activity.splits.${activityId}`
+function loadSplits(activityId: number): number[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(splitsKey(activityId)) ?? '[]')
+    return Array.isArray(v) ? v.filter(n => Number.isInteger(n) && n > 0) : []
+  } catch {
+    return []
+  }
+}
+
+// The right-click menu: the sample it was opened on, and a split of the user's close enough to remove
+interface SplitMenu { index: number; x: number; y: number; removable: number | null }
 
 interface Props {
   onDisconnected: () => void
@@ -78,6 +92,8 @@ export function ActivityPage({ onDisconnected }: Props) {
   const [laps, setLaps] = useState<Lap[] | null>(null)
   const [tableMode, setTableMode] = useState<TableMode>('splits')
   const [activeLap, setActiveLap] = useState<number | null>(null)
+  const [userSplits, setUserSplits] = useState<number[]>([])
+  const [menu, setMenu] = useState<SplitMenu | null>(null)
 
   // The athlete's HR zones from Strava; only zone 2 is shown
   useEffect(() => {
@@ -122,6 +138,9 @@ export function ActivityPage({ onDisconnected }: Props) {
     setError(null)
     setHover(null)
     setActiveLap(null)
+    setMenu(null)
+    const saved = loadSplits(selectedId)
+    setUserSplits(saved)
     // Laps are extra: without them the page still shows splits
     fetch(`/api/strava/activities/${selectedId}/laps`)
       .then(res => (res.ok ? res.json() : null))
@@ -130,7 +149,7 @@ export function ActivityPage({ onDisconnected }: Props) {
         const got = data?.laps ?? null
         setLaps(got)
         // An activity with no lap presses comes back as one lap: nothing to show
-        setTableMode(got && got.length > 1 ? 'laps' : 'splits')
+        setTableMode((got && got.length > 1) || saved.length ? 'laps' : 'splits')
       })
       .catch(() => { if (!cancelled) setLaps(null) })
     fetch(`/api/strava/activities/${selectedId}/streams`)
@@ -199,38 +218,118 @@ export function ActivityPage({ onDisconnected }: Props) {
   }, [streams, xMode, smooth, zone2?.min, zone2?.max])
 
   const selected = activities.find(a => a.id === selectedId)
-  const hasLaps = !!laps && laps.length > 1
+  const hasRoute = !!streams?.latlng && streams.latlng.length > 1
+
+  // Laps: the watch's lap presses plus the user's own splits, all measured from the streams
+  const watchStarts = useMemo(
+    () => (laps && laps.length > 1 ? laps.slice(1).map(l => l.startIndex) : []),
+    [laps],
+  )
+  const segments = useMemo(
+    () => (streams ? segmentsAt(streams, [...watchStarts, ...userSplits]) : []),
+    [streams, watchStarts, userSplits],
+  )
+  const userSplitSet = new Set(userSplits)
+  const hasLaps = segments.length > 1
   const showLaps = hasLaps && tableMode === 'laps'
 
-  // Lap positions on the x-axis, clamped in case the streams came back shorter
-  const lapRange = (lap: Lap): [number, number] | null => {
-    if (!view) return null
-    const last = view.xs.length - 1
-    return [Math.min(lap.startIndex, last), Math.min(lap.endIndex, last)]
-  }
   const lapMarkers = showLaps && view
-    ? laps!.slice(1).map(l => view.xs[Math.min(l.startIndex, view.xs.length - 1)])
+    ? segments.slice(1).map(sg => ({ x: view.xs[sg.startIndex], custom: userSplitSet.has(sg.startIndex) }))
     : undefined
-  const activeRange = showLaps && activeLap != null && laps![activeLap] ? lapRange(laps![activeLap]) : null
+  const activeSeg = showLaps && activeLap != null ? segments[activeLap] : undefined
+  const activeRange: [number, number] | null = activeSeg ? [activeSeg.startIndex, activeSeg.endIndex] : null
   const activeSpan: [number, number] | null = activeRange && view
     ? [view.xs[activeRange[0]], view.xs[activeRange[1]]]
     : null
+
+  // While the menu is open the crosshair stays where it was opened
+  const shownHover = menu ? menu.index : hover
   // The lap under the crosshair, marked in the table
-  const lapAtHover = showLaps && hover != null
-    ? laps!.findIndex(l => hover >= l.startIndex && hover <= l.endIndex)
+  const lapAtHover = showLaps && shownHover != null
+    ? segments.findIndex(sg => shownHover >= sg.startIndex && shownHover < sg.endIndex)
     : -1
-  const hasRoute = !!streams?.latlng && streams.latlng.length > 1
+
+  const saveSplits = (next: number[]) => {
+    setUserSplits(next)
+    if (selectedId == null) return
+    if (next.length) localStorage.setItem(splitsKey(selectedId), JSON.stringify(next))
+    else localStorage.removeItem(splitsKey(selectedId))
+  }
+  const addSplit = (i: number) => {
+    if (!streams || i <= 0 || i >= streams.time.length - 1) return
+    if (watchStarts.includes(i) || userSplits.includes(i)) return
+    saveSplits([...userSplits, i].sort((a, b) => a - b))
+    setTableMode('laps')
+    setActiveLap(null)
+  }
+  const removeSplit = (i: number) => {
+    saveSplits(userSplits.filter(x => x !== i))
+    setActiveLap(null)
+  }
+
+  // A split of the user's within about 1% of the chart's width of sample i
+  const nearbySplit = (i: number): number | null => {
+    if (!view) return null
+    const tolerance = (view.xDomain[1] - view.xDomain[0]) * 0.01
+    let best: number | null = null
+    for (const u of userSplits) {
+      const dist = Math.abs(view.xs[Math.min(u, view.xs.length - 1)] - view.xs[i])
+      if (dist <= tolerance && (best == null || dist < Math.abs(view.xs[best] - view.xs[i]))) best = u
+    }
+    return best
+  }
+  const whereLabel = (i: number) => streams?.distance
+    ? `${formatKm(streams.distance[i])} km`
+    : formatDuration(streams?.time[i] ?? 0)
+  const openMenu = (i: number, x: number, y: number) => setMenu({ index: i, x, y, removable: nearbySplit(i) })
+
+  // S adds a split at the crosshair, from anywhere on the page
+  const onSplitKey = useRef<(e: KeyboardEvent) => void>(() => {})
+  onSplitKey.current = (e: KeyboardEvent) => {
+    if (e.key !== 's' && e.key !== 'S') return
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
+    const t = e.target as HTMLElement | null
+    if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return
+    if (shownHover == null) return
+    e.preventDefault()
+    addSplit(shownHover)
+    setMenu(null)
+  }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => onSplitKey.current(e)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  // Close the menu on Escape, a click elsewhere, scrolling or resizing
+  const menuRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!menu) return
+    const close = () => setMenu(null)
+    const onDown = (e: PointerEvent) => { if (!menuRef.current?.contains(e.target as Node)) close() }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
+    window.addEventListener('pointerdown', onDown)
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('resize', close)
+    return () => {
+      window.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('resize', close)
+    }
+  }, [menu])
   const formatX = view?.useDistance ? (m: number) => `${m / 1000}` : formatTimeTick
 
   // Readout for the crosshair position, shared by both charts
   const readout = (() => {
-    if (!streams || !view || hover == null) return null
-    const hr = view.hrLine?.[hover]
-    const pace = view.pace?.[hover]
+    if (!streams || !view || shownHover == null) return null
+    const hr = view.hrLine?.[shownHover]
+    const pace = view.pace?.[shownHover]
     return {
       where: [
-        streams.distance ? `${formatKm(streams.distance[hover])} km` : null,
-        formatDuration(streams.time[hover]),
+        streams.distance ? `${formatKm(streams.distance[shownHover])} km` : null,
+        formatDuration(streams.time[shownHover]),
       ].filter(Boolean).join(' · '),
       hr: hr != null ? `${Math.round(hr)} bpm` : '—',
       pace: pace != null ? `${formatPace(pace)} /km` : 'stopped',
@@ -306,7 +405,7 @@ export function ActivityPage({ onDisconnected }: Props) {
                 )}
               </>
             ) : (
-              <span className="readout-hint">Hover or drag across the charts to read values</span>
+              <span className="readout-hint">Hover or drag across the charts to read values. Right-click or press S to add a split.</span>
             )}
           </div>
 
@@ -319,7 +418,7 @@ export function ActivityPage({ onDisconnected }: Props) {
               peak={view.hrPeak ?? undefined}
               band={zone2 ? { from: zone2.min, to: zone2.max, label: `HZ2 ${zone2.min}–${zone2.max}` } : undefined}
               markers={lapMarkers} span={activeSpan}
-              hoverIndex={hover} onHover={setHover}
+              hoverIndex={shownHover} onHover={setHover} onMenu={openMenu}
             />
           ) : (
             <p className="chart-empty">No heart rate data for this activity.</p>
@@ -337,7 +436,7 @@ export function ActivityPage({ onDisconnected }: Props) {
               xDomain={view.xDomain} xTicks={view.xTicks} yTicks={view.paceTicks}
               formatX={formatX} formatY={formatPace}
               markers={lapMarkers} span={activeSpan}
-              hoverIndex={hover} onHover={setHover}
+              hoverIndex={shownHover} onHover={setHover} onMenu={openMenu}
             />
           ) : (
             <p className="chart-empty">No pace data for this activity.</p>
@@ -353,7 +452,7 @@ export function ActivityPage({ onDisconnected }: Props) {
             <div className="card map-card">
               <RouteMap
                 latlng={streams!.latlng!}
-                hoverIndex={hover}
+                hoverIndex={shownHover}
                 expanded={mapExpanded}
                 onToggleExpanded={() => setMapExpanded(x => !x)}
                 highlight={activeRange}
@@ -373,7 +472,7 @@ export function ActivityPage({ onDisconnected }: Props) {
                       disabled={m === 'splits' && !view.splits.length}
                       onClick={() => { setTableMode(m); setActiveLap(null) }}
                     >
-                      {m === 'laps' ? `Laps (${laps!.length})` : 'Km splits'}
+                      {m === 'laps' ? `Laps (${segments.length})` : 'Km splits'}
                     </button>
                   ))}
                 </div>
@@ -387,24 +486,31 @@ export function ActivityPage({ onDisconnected }: Props) {
                     <tr><th>Lap</th><th>km</th><th>Time</th><th>Pace /km</th><th>Avg HR</th></tr>
                   </thead>
                   <tbody>
-                    {laps!.map((l, i) => (
-                      <tr
-                        key={i}
-                        className={`${activeLap === i ? 'is-active' : ''} ${lapAtHover === i ? 'is-current' : ''}`}
-                        tabIndex={0}
-                        aria-label={`Lap ${i + 1}: ${formatKm(l.distance)} km in ${formatDuration(l.elapsedTime)}. Shows it on the charts and map.`}
-                        onMouseEnter={() => setActiveLap(i)}
-                        onFocus={() => setActiveLap(i)}
-                        onBlur={() => setActiveLap(null)}
-                        onClick={() => setActiveLap(a => (a === i ? null : i))}
-                      >
-                        <td>{i + 1}</td>
-                        <td>{formatKm(l.distance)}</td>
-                        <td>{formatDuration(l.elapsedTime)}</td>
-                        <td>{l.distance >= 10 ? formatPace(l.elapsedTime / (l.distance / 1000)) : '—'}</td>
-                        <td>{l.avgHr != null ? Math.round(l.avgHr) : '—'}</td>
-                      </tr>
-                    ))}
+                    {segments.map((sg, i) => {
+                      const custom = userSplitSet.has(sg.startIndex)
+                      const km = sg.distance != null ? formatKm(sg.distance) : null
+                      return (
+                        <tr
+                          key={sg.startIndex}
+                          className={`${activeLap === i ? 'is-active' : ''} ${lapAtHover === i ? 'is-current' : ''}`}
+                          tabIndex={0}
+                          aria-label={`Lap ${i + 1}${custom ? ', from your split' : ''}: ${km != null ? `${km} km in ` : ''}${formatDuration(sg.time)}. Shows it on the charts and map.`}
+                          onMouseEnter={() => setActiveLap(i)}
+                          onFocus={() => setActiveLap(i)}
+                          onBlur={() => setActiveLap(null)}
+                          onClick={() => setActiveLap(a => (a === i ? null : i))}
+                        >
+                          <td>
+                            {i + 1}
+                            {custom && <span className="lap-tag" title="Your split. Right-click it on a chart to remove it.">split</span>}
+                          </td>
+                          <td>{km ?? '—'}</td>
+                          <td>{formatDuration(sg.time)}</td>
+                          <td>{sg.distance != null && sg.distance >= 10 ? formatPace(sg.time / (sg.distance / 1000)) : '—'}</td>
+                          <td>{sg.avgHr != null ? Math.round(sg.avgHr) : '—'}</td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               ) : (
@@ -426,10 +532,47 @@ export function ActivityPage({ onDisconnected }: Props) {
               )}
               <p className="splits-note">
                 {showLaps
-                  ? 'Laps from your watch. Point at a lap to see it on the charts and map. Elapsed time, including stops.'
+                  ? `${watchStarts.length ? 'Laps from your watch' : 'Laps'}${userSplits.length ? ' and your splits' : ''}. Point at a lap to see it on the charts and map. Elapsed time, including stops.`
                   : 'Elapsed time, including stops.'}
+                {userSplits.length > 0 && (
+                  <>
+                    {' '}
+                    <button type="button" className="link-btn" onClick={() => saveSplits([])}>
+                      Clear your splits
+                    </button>
+                  </>
+                )}
               </p>
             </div>
+          )}
+        </div>
+      )}
+
+      {menu && streams && (
+        <div
+          ref={menuRef}
+          className="split-menu"
+          role="menu"
+          aria-label="Split"
+          style={{ left: Math.min(menu.x, window.innerWidth - 190), top: Math.min(menu.y, window.innerHeight - 100) }}
+        >
+          {menu.removable == null ? (
+            <button
+              type="button"
+              role="menuitem"
+              autoFocus
+              disabled={watchStarts.includes(menu.index)}
+              onClick={() => { addSplit(menu.index); setMenu(null) }}
+            >
+              Split here
+              <span className="split-menu-where">{whereLabel(menu.index)}</span>
+            </button>
+          ) : (
+            // Right beside one of the user's splits: offer to remove it, not a lap a few metres long
+            <button type="button" role="menuitem" autoFocus onClick={() => { removeSplit(menu.removable!); setMenu(null) }}>
+              Remove split
+              <span className="split-menu-where">{whereLabel(menu.removable)}</span>
+            </button>
           )}
         </div>
       )}
