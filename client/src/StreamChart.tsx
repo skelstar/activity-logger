@@ -15,6 +15,8 @@ interface Props {
   formatY: (y: number) => string
   peak?: { index: number; label: string }   // a sample to mark and label, e.g. max HR
   band?: { from: number; to: number; label: string }   // a y range to shade, e.g. HR zone 2
+  markers?: number[]           // x positions to mark with a hairline, e.g. lap starts
+  span?: [number, number] | null   // an x range to shade, e.g. the selected lap
   hoverIndex: number | null
   onHover: (i: number | null) => void
 }
@@ -126,6 +128,13 @@ export function StreamChart(p: Props) {
     return bottom > top ? { top, bottom } : null
   })() : null
 
+  // The span, clipped to the plot area
+  const span = p.span && plotW > 0 ? (() => {
+    const left = Math.max(M.left, sx(Math.min(...p.span)))
+    const right = Math.min(M.left + plotW, sx(Math.max(...p.span)))
+    return right > left ? { left, right } : null
+  })() : null
+
   const hx = p.hoverIndex != null ? sx(p.xs[p.hoverIndex]) : null
   const hy = hx != null ? colY.get(Math.round(hx)) : undefined
   const inPlot = hy != null && hy >= M.top && hy <= M.top + plotH
@@ -157,6 +166,10 @@ export function StreamChart(p: Props) {
               </clipPath>
             </defs>
 
+            {span && (
+              <rect className="chart-span" x={span.left} y={M.top} width={span.right - span.left} height={plotH} />
+            )}
+
             {p.yTicks.map(t => (
               <g key={`y${t}`}>
                 <line className="chart-grid" x1={M.left} x2={M.left + plotW} y1={sy(t)} y2={sy(t)} />
@@ -180,6 +193,10 @@ export function StreamChart(p: Props) {
                 </text>
               </g>
             )}
+
+            {p.markers?.map(m => (
+              <line key={`m${m}`} className="chart-marker" x1={sx(m)} x2={sx(m)} y1={M.top} y2={M.top + plotH} />
+            ))}
 
             <path d={path} fill="none" stroke={p.color} strokeWidth={2}
               strokeLinejoin="round" strokeLinecap="round" clipPath={`url(#${clipId})`} />

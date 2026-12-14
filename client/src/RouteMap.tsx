@@ -7,17 +7,19 @@ interface Props {
   hoverIndex: number | null    // sample index from the charts' crosshair
   expanded: boolean            // the map is in its larger, full-width size
   onToggleExpanded: () => void
+  highlight?: [number, number] | null   // sample index range to draw over the route, e.g. the selected lap
 }
 
 const ROUTE_COLOR = '#fc4c02'
 const INK = '#1a0f0a'
 
 /** The activity's GPS track on an OpenTopoMap base, with a marker that follows the charts' crosshair. */
-export function RouteMap({ latlng, hoverIndex, expanded, onToggleExpanded }: Props) {
+export function RouteMap({ latlng, hoverIndex, expanded, onToggleExpanded, highlight }: Props) {
   const elRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
   const routeRef = useRef<L.LayerGroup | null>(null)
   const hoverRef = useRef<L.CircleMarker | null>(null)
+  const highlightRef = useRef<L.Polyline | null>(null)
   const boundsRef = useRef<L.LatLngBounds | null>(null)
 
   // Create the map once
@@ -42,6 +44,7 @@ export function RouteMap({ latlng, hoverIndex, expanded, onToggleExpanded }: Pro
       map.remove()
       mapRef.current = null
       hoverRef.current = null
+      highlightRef.current = null
     }
   }, [])
 
@@ -72,6 +75,19 @@ export function RouteMap({ latlng, hoverIndex, expanded, onToggleExpanded }: Pro
     })
     return () => cancelAnimationFrame(frame)
   }, [expanded])
+
+  // Draw the highlighted stretch over the route, under the hover marker
+  const [hiFrom, hiTo] = highlight ?? [-1, -1]
+  useEffect(() => {
+    const map = mapRef.current
+    highlightRef.current?.remove()
+    highlightRef.current = null
+    if (!map || hiFrom < 0) return
+    const points = latlng.slice(hiFrom, hiTo + 1)
+    if (points.length < 2) return
+    highlightRef.current = L.polyline(points, { color: INK, weight: 5, opacity: 0.9, interactive: false }).addTo(map)
+    hoverRef.current?.bringToFront()
+  }, [hiFrom, hiTo, latlng])
 
   // Follow the crosshair
   useEffect(() => {
