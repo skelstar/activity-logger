@@ -156,6 +156,21 @@ function formatTimeTick(sec: number): string {
   return m ? `${h}h${String(m).padStart(2, '0')}` : `${h}h`
 }
 
+// True on phones and tablets: no hover, so the hint talks about dragging and
+// press-and-hold instead of hovering and right-clicking. A laptop with a
+// touchscreen has a mouse too, so it gets the mouse hint.
+const NO_HOVER = '(hover: none)'
+function useTouchScreen(): boolean {
+  const [touch, setTouch] = useState(() => window.matchMedia(NO_HOVER).matches)
+  useEffect(() => {
+    const mq = window.matchMedia(NO_HOVER)
+    const onChange = () => setTouch(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+  return touch
+}
+
 export function ActivityPage({ onDisconnected }: Props) {
   const [activities, setActivities] = useState<ActivitySummary[]>([])
   const [listPage, setListPage] = useState(0)
@@ -180,6 +195,7 @@ export function ActivityPage({ onDisconnected }: Props) {
     })
   }
   const [hover, setHover] = useState<number | null>(null)
+  const touchScreen = useTouchScreen()
   const [mapExpanded, setMapExpanded] = useState(false)
   const [hrZones, setHrZones] = useState<HrZone[] | null>(null)
   const [zonesNeedReconnect, setZonesNeedReconnect] = useState(false)
@@ -580,7 +596,11 @@ export function ActivityPage({ onDisconnected }: Props) {
                 )}
               </>
             ) : (
-              <span className="readout-hint">Hover or drag across the charts to read values. Right-click a chart or the map, or press S, to add a split.</span>
+              <span className="readout-hint">
+                {touchScreen
+                  ? 'Drag the charts to read values · press and hold to add a split'
+                  : 'Hover the charts to read values · right-click or press S to add a split'}
+              </span>
             )}
           </div>
 

@@ -166,12 +166,17 @@
 .charts.is-loading { opacity: .5; }
 .charts-title { font-size: 1.1rem; margin-bottom: .5rem; }
 
+/* A fixed two-line height, whether it holds the hint or a readout, so the
+   charts below don't jump as the pointer moves on and off them */
 .chart-readout {
   display: flex;
   flex-wrap: wrap;
+  align-content: flex-start;
   align-items: center;
-  gap: .25rem 1rem;
-  min-height: 1.6rem;
+  gap: .2rem 1rem;
+  height: calc(2 * 1.5em + .2rem);
+  overflow: hidden;
+  line-height: 1.5;
   font-size: .85rem;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
