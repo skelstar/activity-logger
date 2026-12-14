@@ -8,13 +8,24 @@ interface Props {
   expanded: boolean            // the map is in its larger, full-width size
   onToggleExpanded: () => void
   highlight?: [number, number] | null   // sample index range to draw over the route, e.g. the selected lap
+  /**
+   * Right-click (long-press on touch) near the route. passes: the closest sample on each
+   * pass of the route through that spot, in time order. isNear: whether a sample is close
+   * enough to the click to count as clicked.
+   */
+  onMenu?: (passes: number[], clientX: number, clientY: number, isNear: (i: number) => boolean) => void
 }
+
+// How close to the route a right-click must be, in pixels
+const PICK_RADIUS = 16
+// Samples this far apart in a run of nearby points count as separate passes
+const PASS_GAP = 5
 
 const ROUTE_COLOR = '#fc4c02'
 const INK = '#1a0f0a'
 
 /** The activity's GPS track on an OpenTopoMap base, with a marker that follows the charts' crosshair. */
-export function RouteMap({ latlng, hoverIndex, expanded, onToggleExpanded, highlight }: Props) {
+export function RouteMap({ latlng, hoverIndex, expanded, onToggleExpanded, highlight, onMenu }: Props) {
   const elRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
   const routeRef = useRef<L.LayerGroup | null>(null)
@@ -75,6 +86,42 @@ export function RouteMap({ latlng, hoverIndex, expanded, onToggleExpanded, highl
     })
     return () => cancelAnimationFrame(frame)
   }, [expanded])
+
+  // Right-click near the route: find each pass of the route through that spot
+  const onMenuRef = useRef(onMenu)
+  onMenuRef.current = onMenu
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+    const onContext = (e: L.LeafletMouseEvent) => {
+      const handler = onMenuRef.current
+      if (!handler) return
+      e.originalEvent.preventDefault()
+      const click = e.containerPoint
+      const distTo = (i: number) => map.latLngToContainerPoint(latlng[i]).distanceTo(click)
+      const near: { i: number; d: number }[] = []
+      for (let i = 0; i < latlng.length; i++) {
+        const d = distTo(i)
+        if (d <= PICK_RADIUS) near.push({ i, d })
+      }
+      if (!near.length) return
+      // Group consecutive nearby samples into passes, keeping the closest of each
+      const passes: number[] = []
+      let best = near[0]
+      for (let k = 1; k <= near.length; k++) {
+        const cur = near[k]
+        if (!cur || cur.i - near[k - 1].i > PASS_GAP) {
+          passes.push(best.i)
+          if (cur) best = cur
+        } else if (cur.d < best.d) {
+          best = cur
+        }
+      }
+      handler(passes, e.originalEvent.clientX, e.originalEvent.clientY, i => i < latlng.length && distTo(i) <= PICK_RADIUS)
+    }
+    map.on('contextmenu', onContext)
+    return () => { map.off('contextmenu', onContext) }
+  }, [latlng])
 
   // Draw the highlighted stretch over the route, under the hover marker
   const [hiFrom, hiTo] = highlight ?? [-1, -1]

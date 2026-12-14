@@ -50,8 +50,10 @@ function loadSplits(activityId: number): number[] {
   }
 }
 
-// The right-click menu: the sample it was opened on, and a split of the user's close enough to remove
-interface SplitMenu { index: number; x: number; y: number; removable: number | null }
+// The right-click menu: the sample(s) it offers to split at (the map can offer one per pass
+// of the route), and a split of the user's close enough to remove instead
+// focus: the option being pointed at, shown on the charts and map
+interface SplitMenu { indexes: number[]; x: number; y: number; removable: number | null; focus?: number }
 
 interface Props {
   onDisconnected: () => void
@@ -243,7 +245,7 @@ export function ActivityPage({ onDisconnected }: Props) {
     : null
 
   // While the menu is open the crosshair stays where it was opened
-  const shownHover = menu ? menu.index : hover
+  const shownHover = menu ? (menu.removable ?? menu.focus ?? menu.indexes[0]) : hover
   // The lap under the crosshair, marked in the table
   const lapAtHover = showLaps && shownHover != null
     ? segments.findIndex(sg => shownHover >= sg.startIndex && shownHover < sg.endIndex)
@@ -281,7 +283,11 @@ export function ActivityPage({ onDisconnected }: Props) {
   const whereLabel = (i: number) => streams?.distance
     ? `${formatKm(streams.distance[i])} km`
     : formatDuration(streams?.time[i] ?? 0)
-  const openMenu = (i: number, x: number, y: number) => setMenu({ index: i, x, y, removable: nearbySplit(i) })
+  const openMenu = (i: number, x: number, y: number) => setMenu({ indexes: [i], x, y, removable: nearbySplit(i) })
+  const openMapMenu = (passes: number[], x: number, y: number, isNear: (i: number) => boolean) => {
+    const removable = userSplits.find(isNear) ?? null
+    setMenu({ indexes: passes, x, y, removable })
+  }
 
   // S adds a split at the crosshair, from anywhere on the page
   const onSplitKey = useRef<(e: KeyboardEvent) => void>(() => {})
@@ -405,7 +411,7 @@ export function ActivityPage({ onDisconnected }: Props) {
                 )}
               </>
             ) : (
-              <span className="readout-hint">Hover or drag across the charts to read values. Right-click or press S to add a split.</span>
+              <span className="readout-hint">Hover or drag across the charts to read values. Right-click a chart or the map, or press S, to add a split.</span>
             )}
           </div>
 
@@ -456,6 +462,7 @@ export function ActivityPage({ onDisconnected }: Props) {
                 expanded={mapExpanded}
                 onToggleExpanded={() => setMapExpanded(x => !x)}
                 highlight={activeRange}
+                onMenu={openMapMenu}
               />
             </div>
           )}
@@ -557,16 +564,21 @@ export function ActivityPage({ onDisconnected }: Props) {
           style={{ left: Math.min(menu.x, window.innerWidth - 190), top: Math.min(menu.y, window.innerHeight - 100) }}
         >
           {menu.removable == null ? (
-            <button
-              type="button"
-              role="menuitem"
-              autoFocus
-              disabled={watchStarts.includes(menu.index)}
-              onClick={() => { addSplit(menu.index); setMenu(null) }}
-            >
-              Split here
-              <span className="split-menu-where">{whereLabel(menu.index)}</span>
-            </button>
+            menu.indexes.map((i, k) => (
+              <button
+                key={i}
+                type="button"
+                role="menuitem"
+                autoFocus={k === 0}
+                disabled={watchStarts.includes(i)}
+                onClick={() => { addSplit(i); setMenu(null) }}
+                onPointerEnter={() => setMenu(m => (m ? { ...m, focus: i } : m))}
+                onFocus={() => setMenu(m => (m ? { ...m, focus: i } : m))}
+              >
+                Split here
+                <span className="split-menu-where">{whereLabel(i)}</span>
+              </button>
+            ))
           ) : (
             // Right beside one of the user's splits: offer to remove it, not a lap a few metres long
             <button type="button" role="menuitem" autoFocus onClick={() => { removeSplit(menu.removable!); setMenu(null) }}>
