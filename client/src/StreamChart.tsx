@@ -18,6 +18,9 @@ interface Props {
   band?: { from: number; to: number; label: string }   // a y range to shade, e.g. HR zone 2
   markers?: { x: number; custom?: boolean }[]   // x positions to mark with a hairline, e.g. lap starts; custom = added by the user
   span?: [number, number] | null   // an x range to shade, e.g. the selected lap
+  // A grey silhouette behind the line, e.g. elevation, with no axis of its own:
+  // lo sits at the bottom of the plot and hi at the top
+  backdrop?: { ys: (number | null)[]; lo: number; hi: number } | null
   hoverIndex: number | null
   onHover: (i: number | null) => void
   // right-click, the menu key, or press-and-hold on a touch screen (touch: true) at a sample
@@ -90,6 +93,30 @@ export function StreamChart(p: Props) {
     // sx/sy derive from these values
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.xs, p.ys, plotW, M.top, x0, x1, y0, y1, p.invertY])
+
+  // The backdrop as a filled area, one point per pixel column like the line
+  const backdropPath = useMemo(() => {
+    const b = p.backdrop
+    if (!b || !plotW) return ''
+    const by = (v: number) => M.top + (1 - (v - b.lo) / (b.hi - b.lo || 1)) * plotH
+    const bottom = M.top + plotH
+    const pts: [number, number][] = []
+    let col = -1
+    let sum = 0
+    let n = 0
+    const flush = () => { if (col >= 0 && n) pts.push([col, by(sum / n)]) }
+    for (let i = 0; i < p.xs.length; i++) {
+      const c = Math.round(sx(p.xs[i]))
+      if (c !== col) { flush(); col = c; sum = 0; n = 0 }
+      const v = b.ys[i]
+      if (v != null) { sum += v; n++ }
+    }
+    flush()
+    if (pts.length < 2) return ''
+    return `M${pts[0][0]},${bottom}` + pts.map(([x, y]) => `L${x},${y.toFixed(1)}`).join('') + `L${pts[pts.length - 1][0]},${bottom}Z`
+    // sx derives from these values
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.backdrop, p.xs, plotW, plotH, M.top, x0, x1])
 
   const pointerToIndex = (clientX: number, target: Element) => {
     const rect = target.getBoundingClientRect()
@@ -193,6 +220,8 @@ export function StreamChart(p: Props) {
                 <rect x={M.left} y={M.top - 1} width={plotW} height={plotH + 2} />
               </clipPath>
             </defs>
+
+            {backdropPath && <path className="chart-backdrop" d={backdropPath} clipPath={`url(#${clipId})`} />}
 
             {span && (
               <rect className="chart-span" x={span.left} y={M.top} width={span.right - span.left} height={plotH} />
