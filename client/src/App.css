@@ -310,6 +310,16 @@
 .splits-table td { text-align: right; padding: .35rem .5rem; border-bottom: 1px solid #f7ece6; }
 .splits-table th:first-child, .splits-table td:first-child { text-align: left; }
 .splits-note { font-size: .75rem; color: var(--text-muted); margin-top: .5rem; }
+
+/* Laps */
+.table-switch { margin-bottom: .5rem; }
+.laps-table tbody tr { cursor: pointer; }
+.laps-table tbody tr:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.laps-table tbody tr.is-current td:first-child { box-shadow: inset 3px 0 0 var(--text-muted); }
+.laps-table tbody tr.is-active td { background: #efe9e5; }
+/* The selected lap on the charts, and the lap boundaries: neutral, under the lines */
+.chart-span { fill: var(--text); fill-opacity: .07; }
+.chart-marker { stroke: var(--text-muted); stroke-width: 1; stroke-dasharray: 2 3; opacity: .55; }
 .placeholder-title { font-size: 1.1rem; margin-bottom: .35rem; }
 .placeholder-text { color: var(--text-muted); font-size: .9rem; }
 

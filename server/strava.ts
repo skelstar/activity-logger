@@ -33,6 +33,17 @@ interface StravaSummary {
   total_elevation_gain?: number
 }
 
+interface StravaLap {
+  name: string
+  start_index: number
+  end_index: number
+  distance: number
+  elapsed_time: number
+  moving_time: number
+  average_heartrate?: number
+  max_heartrate?: number
+}
+
 export function createStravaRouter(store: TokenStore, opts: { publicUrl: string }): Router {
   const router = Router()
   const secure = opts.publicUrl.startsWith('https://')
@@ -243,6 +254,32 @@ export function createStravaRouter(store: TokenStore, opts: { publicUrl: string 
         heartrate: streams.heartrate?.data ?? null,
         velocity: streams.velocity_smooth?.data ?? null,
         latlng: streams.latlng?.data ?? null,
+      })
+    } catch (err) {
+      sendError(res, err)
+    }
+  })
+
+  // The activity's laps: one per press of the watch's lap button, or per
+  // auto-lap. An activity with no lap presses has a single lap covering it all.
+  // startIndex / endIndex point into the full-resolution streams above.
+  router.get('/activities/:id/laps', async (req: Request, res: Response) => {
+    const athleteId = sessionAthleteId(req)
+    if (athleteId == null) { res.status(401).json({ error: 'not_connected' }); return }
+    if (!/^\d+$/.test(req.params.id)) { res.status(400).json({ error: 'invalid id' }); return }
+    try {
+      const laps = await stravaGet<StravaLap[]>(athleteId, `/activities/${req.params.id}/laps`)
+      res.json({
+        laps: laps.map(l => ({
+          name: l.name,
+          startIndex: l.start_index,
+          endIndex: l.end_index,
+          distance: l.distance,
+          elapsedTime: l.elapsed_time,
+          movingTime: l.moving_time,
+          avgHr: l.average_heartrate ?? null,
+          maxHr: l.max_heartrate ?? null,
+        })),
       })
     } catch (err) {
       sendError(res, err)

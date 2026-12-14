@@ -20,6 +20,20 @@ interface ActivitySummary {
 
 type XMode = 'distance' | 'time'
 
+// One lap from Strava; the indexes point into the streams
+interface Lap {
+  name: string
+  startIndex: number
+  endIndex: number
+  distance: number
+  elapsedTime: number
+  movingTime: number
+  avgHr: number | null
+  maxHr: number | null
+}
+
+type TableMode = 'splits' | 'laps'
+
 // Strava zone bounds in bpm; the top zone's max is -1 (open-ended)
 interface HrZone { min: number; max: number }
 
@@ -61,6 +75,9 @@ export function ActivityPage({ onDisconnected }: Props) {
   const [mapExpanded, setMapExpanded] = useState(false)
   const [hrZones, setHrZones] = useState<HrZone[] | null>(null)
   const [zonesNeedReconnect, setZonesNeedReconnect] = useState(false)
+  const [laps, setLaps] = useState<Lap[] | null>(null)
+  const [tableMode, setTableMode] = useState<TableMode>('splits')
+  const [activeLap, setActiveLap] = useState<number | null>(null)
 
   // The athlete's HR zones from Strava; only zone 2 is shown
   useEffect(() => {
@@ -104,6 +121,18 @@ export function ActivityPage({ onDisconnected }: Props) {
     setLoading(true)
     setError(null)
     setHover(null)
+    setActiveLap(null)
+    // Laps are extra: without them the page still shows splits
+    fetch(`/api/strava/activities/${selectedId}/laps`)
+      .then(res => (res.ok ? res.json() : null))
+      .then((data: { laps: Lap[] } | null) => {
+        if (cancelled) return
+        const got = data?.laps ?? null
+        setLaps(got)
+        // An activity with no lap presses comes back as one lap: nothing to show
+        setTableMode(got && got.length > 1 ? 'laps' : 'splits')
+      })
+      .catch(() => { if (!cancelled) setLaps(null) })
     fetch(`/api/strava/activities/${selectedId}/streams`)
       .then(async res => {
         if (cancelled || handle401(res)) return
@@ -170,6 +199,26 @@ export function ActivityPage({ onDisconnected }: Props) {
   }, [streams, xMode, smooth, zone2?.min, zone2?.max])
 
   const selected = activities.find(a => a.id === selectedId)
+  const hasLaps = !!laps && laps.length > 1
+  const showLaps = hasLaps && tableMode === 'laps'
+
+  // Lap positions on the x-axis, clamped in case the streams came back shorter
+  const lapRange = (lap: Lap): [number, number] | null => {
+    if (!view) return null
+    const last = view.xs.length - 1
+    return [Math.min(lap.startIndex, last), Math.min(lap.endIndex, last)]
+  }
+  const lapMarkers = showLaps && view
+    ? laps!.slice(1).map(l => view.xs[Math.min(l.startIndex, view.xs.length - 1)])
+    : undefined
+  const activeRange = showLaps && activeLap != null && laps![activeLap] ? lapRange(laps![activeLap]) : null
+  const activeSpan: [number, number] | null = activeRange && view
+    ? [view.xs[activeRange[0]], view.xs[activeRange[1]]]
+    : null
+  // The lap under the crosshair, marked in the table
+  const lapAtHover = showLaps && hover != null
+    ? laps!.findIndex(l => hover >= l.startIndex && hover <= l.endIndex)
+    : -1
   const hasRoute = !!streams?.latlng && streams.latlng.length > 1
   const formatX = view?.useDistance ? (m: number) => `${m / 1000}` : formatTimeTick
 
@@ -269,6 +318,7 @@ export function ActivityPage({ onDisconnected }: Props) {
               formatX={formatX} formatY={v => String(v)}
               peak={view.hrPeak ?? undefined}
               band={zone2 ? { from: zone2.min, to: zone2.max, label: `HZ2 ${zone2.min}–${zone2.max}` } : undefined}
+              markers={lapMarkers} span={activeSpan}
               hoverIndex={hover} onHover={setHover}
             />
           ) : (
@@ -286,6 +336,7 @@ export function ActivityPage({ onDisconnected }: Props) {
               xs={view.xs} ys={view.pace} invertY
               xDomain={view.xDomain} xTicks={view.xTicks} yTicks={view.paceTicks}
               formatX={formatX} formatY={formatPace}
+              markers={lapMarkers} span={activeSpan}
               hoverIndex={hover} onHover={setHover}
             />
           ) : (
@@ -296,7 +347,7 @@ export function ActivityPage({ onDisconnected }: Props) {
         </div>
       )}
 
-      {view && (hasRoute || view.splits.length > 0) && (
+      {view && (hasRoute || view.splits.length > 0 || hasLaps) && (
         <div className={`activity-row ${mapExpanded ? 'map-expanded' : ''} ${loading ? 'is-loading' : ''}`}>
           {hasRoute && (
             <div className="card map-card">
@@ -305,28 +356,79 @@ export function ActivityPage({ onDisconnected }: Props) {
                 hoverIndex={hover}
                 expanded={mapExpanded}
                 onToggleExpanded={() => setMapExpanded(x => !x)}
+                highlight={activeRange}
               />
             </div>
           )}
-          {view.splits.length > 0 && (
+          {(view.splits.length > 0 || hasLaps) && (
             <div className="card splits">
-              <h3 className="splits-title">Splits</h3>
-              <table className="splits-table">
-                <thead>
-                  <tr><th>km</th><th>Time</th><th>Pace /km</th><th>Avg HR</th></tr>
-                </thead>
-                <tbody>
-                  {view.splits.map(s => (
-                    <tr key={s.label}>
-                      <td>{s.label}</td>
-                      <td>{formatDuration(s.time)}</td>
-                      <td>{formatPace(s.pace)}</td>
-                      <td>{s.avgHr != null ? Math.round(s.avgHr) : '—'}</td>
-                    </tr>
+              {hasLaps ? (
+                <div className="pill-group table-switch" role="group" aria-label="Table">
+                  {(['laps', 'splits'] as const).map(m => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`pill ${tableMode === m ? 'active' : ''}`}
+                      aria-pressed={tableMode === m}
+                      disabled={m === 'splits' && !view.splits.length}
+                      onClick={() => { setTableMode(m); setActiveLap(null) }}
+                    >
+                      {m === 'laps' ? `Laps (${laps!.length})` : 'Km splits'}
+                    </button>
                   ))}
-                </tbody>
-              </table>
-              <p className="splits-note">Elapsed time, including stops.</p>
+                </div>
+              ) : (
+                <h3 className="splits-title">Splits</h3>
+              )}
+
+              {showLaps ? (
+                <table className="splits-table laps-table" onMouseLeave={() => setActiveLap(null)}>
+                  <thead>
+                    <tr><th>Lap</th><th>km</th><th>Time</th><th>Pace /km</th><th>Avg HR</th></tr>
+                  </thead>
+                  <tbody>
+                    {laps!.map((l, i) => (
+                      <tr
+                        key={i}
+                        className={`${activeLap === i ? 'is-active' : ''} ${lapAtHover === i ? 'is-current' : ''}`}
+                        tabIndex={0}
+                        aria-label={`Lap ${i + 1}: ${formatKm(l.distance)} km in ${formatDuration(l.elapsedTime)}. Shows it on the charts and map.`}
+                        onMouseEnter={() => setActiveLap(i)}
+                        onFocus={() => setActiveLap(i)}
+                        onBlur={() => setActiveLap(null)}
+                        onClick={() => setActiveLap(a => (a === i ? null : i))}
+                      >
+                        <td>{i + 1}</td>
+                        <td>{formatKm(l.distance)}</td>
+                        <td>{formatDuration(l.elapsedTime)}</td>
+                        <td>{l.distance >= 10 ? formatPace(l.elapsedTime / (l.distance / 1000)) : '—'}</td>
+                        <td>{l.avgHr != null ? Math.round(l.avgHr) : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <table className="splits-table">
+                  <thead>
+                    <tr><th>km</th><th>Time</th><th>Pace /km</th><th>Avg HR</th></tr>
+                  </thead>
+                  <tbody>
+                    {view.splits.map(s => (
+                      <tr key={s.label}>
+                        <td>{s.label}</td>
+                        <td>{formatDuration(s.time)}</td>
+                        <td>{formatPace(s.pace)}</td>
+                        <td>{s.avgHr != null ? Math.round(s.avgHr) : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              <p className="splits-note">
+                {showLaps
+                  ? 'Laps from your watch. Point at a lap to see it on the charts and map. Elapsed time, including stops.'
+                  : 'Elapsed time, including stops.'}
+              </p>
             </div>
           )}
         </div>
