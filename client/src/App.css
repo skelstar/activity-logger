@@ -663,7 +663,8 @@ select.input {
   color: #fff;
   border: none;
 }
-.copy-btn.primary:hover { background: var(--primary-hover); }
+.copy-btn.primary:hover:not(:disabled) { background: var(--primary-hover); }
+.copy-btn:disabled { opacity: .4; cursor: default; }
 .copy-btn.ghost {
   background: var(--surface);
   color: var(--text-muted);
@@ -809,3 +810,21 @@ select.input {
 /* The clicked row: it stays highlighted, and the map is zoomed to it */
 .laps-table tbody tr.is-selected td { background: #e4ddd8; font-weight: 600; }
 .laps-table tbody tr.is-selected td.col-emph { background: rgba(244, 114, 48, .2); }
+/* Hovering the disabled Copy Text button points to what's missing. :hover still
+   matches a disabled button, though it gets no mouse events */
+.app:has(.copy-btn.primary:disabled:hover) .activity-pills .pill {
+  border-color: var(--primary);
+  color: var(--primary);
+  animation: pill-glow .9s ease-in-out infinite;
+}
+@keyframes pill-glow {
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  50% { box-shadow: 0 0 10px 3px var(--primary); }
+}
+/* A steady glow instead of a pulse */
+@media (prefers-reduced-motion: reduce) {
+  .app:has(.copy-btn.primary:disabled:hover) .activity-pills .pill {
+    animation: none;
+    box-shadow: 0 0 8px 2px var(--primary);
+  }
+}

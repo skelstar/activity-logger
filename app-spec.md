@@ -6,6 +6,7 @@ The app should be mobile first. It should be a React app with an API backend.
 
 ## Schema
 
+- Activity type ("Walk", "Power-walk" or "Run" selector, none selected by default)
 - Date the run occurred ("Today", "Yesterday" or optional text field)
 - Name of the route (dropdown showing options like "Tip Track Commute", "Waimapihi", "Fenceline", also with "other" text field which eventaully will be stored as a new entry)
 - Duration (in hours/mins, text-field)
@@ -22,7 +23,7 @@ The app should be mobile first. It should be a React app with an API backend.
 
 ## Actions
 
-There will be a button that you can click that will copy the information to the clipboard so it can be pasted into a chat.
+There will be a button that you can click that will copy the information to the clipboard so it can be pasted into a chat. The "Copy Text" button is disabled until an activity type is selected.
 
 example:
 
@@ -41,6 +42,7 @@ Poles helped on descents.
 
 ```
 {
+  "activity": "run",
   "date": "2026-05-25",
   "route": "Tip Track Commute",
   "duration": "1h52m",
