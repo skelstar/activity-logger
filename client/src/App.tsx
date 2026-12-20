@@ -8,12 +8,15 @@ const DEFAULT_ROUTES = ['Tip Track Commute', 'Waimapihi', 'Fenceline']
 const HR_DEFAULT_MIN = 120
 const HR_DEFAULT_MAX = 160
 const TERRAINS = ['trail', 'road', 'track', 'treadmill'] as const
+const ACTIVITIES = ['walk', 'power-walk', 'run'] as const
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
 type Terrain = typeof TERRAINS[number]
+type Activity = typeof ACTIVITIES[number]
 type DateOption = 'today' | 'yesterday' | 'custom'
 
 interface FormState {
+  activity: Activity | null
   date: DateOption
   dateCustom: string
   route: string
@@ -27,6 +30,7 @@ interface FormState {
 }
 
 interface ActivityJSON {
+  activity: Activity | null
   date: string
   route: string
   duration: string
@@ -70,7 +74,8 @@ function toText(form: ResolvedFormState): string {
     : ''
   const lines: string[] = []
 
-  lines.push(`I went for a run ${getDayLabel(form.date)}`)
+  const outing = form.activity ? `for a ${form.activity}` : 'out'
+  lines.push(`I went ${outing} ${getDayLabel(form.date)}`)
   if (route) lines.push(`Route: ${route}`)
 
   const dv = [form.duration, form.vert ? `${form.vert}m` : ''].filter(Boolean)
@@ -95,6 +100,7 @@ function toText(form: ResolvedFormState): string {
 function toJSON(form: ResolvedFormState): ActivityJSON {
   const route = form.route === 'other' ? form.routeOther : form.route
   return {
+    activity: form.activity,
     date: getISODate(form.date),
     route: route || '',
     duration: form.duration || '',
@@ -131,6 +137,7 @@ function pageFromHash(): Page {
 }
 
 const INITIAL: FormState = {
+  activity: null,
   date: 'today',
   dateCustom: '',
   route: 'Tip Track Commute',
@@ -415,6 +422,24 @@ export default function App() {
       <div className="layout">
         <form className="form card" onSubmit={e => e.preventDefault()}>
 
+          {/* Activity */}
+          <div className="field">
+            <label className="label">Activity</label>
+            <div className="pill-group activity-pills">
+              {ACTIVITIES.map(a => (
+                <button
+                  key={a}
+                  type="button"
+                  className={`pill ${form.activity === a ? 'active' : ''}`}
+                  aria-pressed={form.activity === a}
+                  onClick={() => set('activity', a)}
+                >
+                  {a.charAt(0).toUpperCase() + a.slice(1)}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Date */}
           <div className="field">
             <label className="label">Date</label>
@@ -580,7 +605,11 @@ export default function App() {
             }}
           />
           <div className="preview-actions">
-            <button className="copy-btn primary" onClick={() => copy(tab)}>
+            <button
+              className="copy-btn primary"
+              disabled={tab === 'text' && !form.activity}
+              onClick={() => copy(tab)}
+            >
               {copied === tab ? '✓ Copied!' : `Copy ${tab === 'text' ? 'Text' : 'JSON'}`}
             </button>
             <button
