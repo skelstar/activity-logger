@@ -828,3 +828,8 @@ select.input {
     box-shadow: 0 0 8px 2px var(--primary);
   }
 }
+
+/* Run/walk tab: the cadence cut-off and the totals for each gait */
+.cadence-cutoff { display: block; font-size: .85rem; margin-bottom: .5rem; }
+.cadence-cutoff input { display: block; width: 100%; max-width: 20rem; accent-color: var(--primary); }
+.gait-totals { display: flex; flex-wrap: wrap; gap: .25rem 1rem; list-style: none; font-size: .85rem; margin-bottom: .5rem; font-variant-numeric: tabular-nums; }

@@ -7,11 +7,12 @@ export interface Streams {
   velocity: number[] | null     // m/s (Strava's velocity_smooth)
   altitude: number[] | null     // metres above sea level
   latlng: [number, number][] | null   // GPS track; null for treadmill / indoor
+  cadence: number[] | null      // as Strava gives it: for runs, steps per minute of one leg
 }
 
 // Slower than this counts as stopped: pace is left blank rather than plotting
 // a spike towards infinity (0.8 m/s is about 21 min/km).
-const MIN_MOVING_SPEED = 0.8
+export const MIN_MOVING_SPEED = 0.8
 
 /** Pace in seconds per km, or null where stopped. */
 export function paceSeries(velocity: number[]): (number | null)[] {

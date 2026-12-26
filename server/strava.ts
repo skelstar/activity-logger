@@ -12,7 +12,7 @@ class StravaApiError extends Error {
   constructor(readonly status: number) { super(`Strava API error: ${status}`) }
 }
 
-const STREAM_KEYS = ['time', 'distance', 'heartrate', 'velocity_smooth', 'altitude', 'latlng'] as const
+const STREAM_KEYS = ['time', 'distance', 'heartrate', 'velocity_smooth', 'altitude', 'latlng', 'cadence'] as const
 type StreamKey = typeof STREAM_KEYS[number]
 
 interface TokenResponse {
@@ -255,6 +255,7 @@ export function createStravaRouter(store: TokenStore, opts: { publicUrl: string 
         velocity: streams.velocity_smooth?.data ?? null,
         altitude: streams.altitude?.data ?? null,
         latlng: streams.latlng?.data ?? null,
+        cadence: streams.cadence?.data ?? null,
       })
     } catch (err) {
       sendError(res, err)

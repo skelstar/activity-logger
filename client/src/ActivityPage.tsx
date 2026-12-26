@@ -6,6 +6,7 @@ import {
   SMOOTHING_WINDOW_SEC, formatDuration, formatKm, formatPace, niceTicks, paceSeries, quantile,
   rollingMean, segmentsAt, climbPivots, kmStarts, Segment,
 } from './streams'
+import { GAIT_WORDS, GaitSegment, gaitSegments, gaitTotals } from './gait'
 
 // Series colors: slots 1 and 2 of the validated categorical palette.
 const HR_COLOR = '#f47230'
@@ -33,11 +34,12 @@ interface Lap {
 }
 
 // The tabs of the splits card. Each is a list of segments of the activity:
-// whole kilometres, laps (the watch's plus the user's splits), or climbs.
-type TableMode = 'km' | 'laps' | 'climbs'
+// whole kilometres, laps (the watch's plus the user's splits), climbs, or
+// running / walking / stopped sections.
+type TableMode = 'km' | 'laps' | 'climbs' | 'gait'
 const TABLE_KEY = 'activity.table'
-const TABLE_MODES: TableMode[] = ['km', 'laps', 'climbs']
-const TABLE_LABELS: Record<TableMode, string> = { km: 'Km', laps: 'Laps', climbs: 'Climbs' }
+const TABLE_MODES: TableMode[] = ['km', 'laps', 'climbs', 'gait']
+const TABLE_LABELS: Record<TableMode, string> = { km: 'Km', laps: 'Laps', climbs: 'Climbs', gait: 'Run/walk' }
 function loadTableMode(): TableMode {
   const v = localStorage.getItem(TABLE_KEY) as TableMode | null
   return v && TABLE_MODES.includes(v) ? v : 'laps'
@@ -60,11 +62,24 @@ function loadClimbThreshold(): number {
   return CLIMB_THRESHOLDS.includes(v) ? v : 25
 }
 
+// Run/walk: steps per minute from which a section counts as running.
+// Remembered across activities.
+const RUN_CADENCE_KEY = 'activity.runCadence'
+const RUN_CADENCE_MIN = 110
+const RUN_CADENCE_MAX = 180
+function loadRunCadence(): number {
+  const v = Number(localStorage.getItem(RUN_CADENCE_KEY))
+  return v >= RUN_CADENCE_MIN && v <= RUN_CADENCE_MAX ? v : 140
+}
+// Cadence means steps only for these; on a ride it's pedal revolutions
+const FOOT_TYPES = ['Run', 'TrailRun', 'VirtualRun', 'Walk', 'Hike']
+
 // Why a tab is greyed out
 const NO_TABLE: Record<TableMode, string> = {
   km: 'No distance data for this activity',
   laps: 'No laps: press lap on your watch, or right-click a chart to add a split',
   climbs: 'No elevation data for this activity',
+  gait: 'Needs a run, walk or hike recorded with cadence',
 }
 
 // The first cell of a row: km number (or the last part-km), lap number, or the kind of climb.
@@ -74,6 +89,10 @@ function rowLabel(mode: TableMode, sg: Segment, i: number, count: number, climbT
     const partial = i === count - 1 && sg.distance != null && sg.distance < 995
     const cell = partial ? (sg.distance! / 1000).toFixed(2) : String(i + 1)
     return { cell, text: `Kilometre ${cell}` }
+  }
+  if (mode === 'gait') {
+    const word = GAIT_WORDS[(sg as GaitSegment).gait]
+    return { cell: word, text: `Section ${i + 1}, ${word}` }
   }
   if (mode === 'laps') return { cell: String(i + 1), text: `Lap ${i + 1}` }
   const change = sg.elevChange ?? 0
@@ -240,6 +259,13 @@ export function ActivityPage({ onDisconnected }: Props) {
     clearLapSelection()
   }
 
+  const [runCadence, setRunCadence] = useState(loadRunCadence)
+  const changeRunCadence = (c: number) => {
+    setRunCadence(c)
+    localStorage.setItem(RUN_CADENCE_KEY, String(c))
+    clearLapSelection()
+  }
+
   // The athlete's HR zones from Strava; only zone 2 is shown
   useEffect(() => {
     fetch('/api/strava/zones')
@@ -399,11 +425,20 @@ export function ActivityPage({ onDisconnected }: Props) {
     return segmentsAt(streams, pivots)
   }, [streams, hasAltitude, climbThreshold])
 
-  const tableSegments: Record<TableMode, Segment[]> = { km: kmSegments, laps: lapSegments, climbs: climbSegments }
+  const onFoot = FOOT_TYPES.includes(selected?.type ?? '')
+  const runWalkSegments = useMemo(
+    () => (streams && onFoot ? gaitSegments(streams, runCadence) : []),
+    [streams, onFoot, runCadence],
+  )
+
+  const tableSegments: Record<TableMode, Segment[]> = {
+    km: kmSegments, laps: lapSegments, climbs: climbSegments, gait: runWalkSegments,
+  }
   const available: Record<TableMode, boolean> = {
     km: kmSegments.length > 0,
     laps: lapSegments.length > 1,
     climbs: hasAltitude,
+    gait: runWalkSegments.length > 0,
   }
   // The chosen tab, or the first that has something to show
   const tableMode: TableMode | null = available[preferredTable]
@@ -413,11 +448,11 @@ export function ActivityPage({ onDisconnected }: Props) {
   const userSplitSet = new Set(userSplits)
 
   // The chart markers for the tab: lap presses and splits, or climb turning points
-  const lapMarkers = view && (tableMode === 'laps' || tableMode === 'climbs')
+  const lapMarkers = view && (tableMode === 'laps' || tableMode === 'climbs' || tableMode === 'gait')
     ? segments.slice(1).map(sg => ({
       x: view.xs[sg.startIndex],
       custom: tableMode === 'laps' && userSplitSet.has(sg.startIndex),
-      auto: tableMode === 'climbs',
+      auto: tableMode === 'climbs' || tableMode === 'gait',
     }))
     : undefined
   const shownLap = activeLap ?? selectedLap
@@ -744,12 +779,35 @@ export function ActivityPage({ onDisconnected }: Props) {
                 )}
               </div>
 
+              {tableMode === 'gait' && (
+                <>
+                  <label className="cadence-cutoff">
+                    <span>Running from <strong>{runCadence}</strong> steps/min</span>
+                    <input
+                      type="range"
+                      min={RUN_CADENCE_MIN} max={RUN_CADENCE_MAX} step={2}
+                      value={runCadence}
+                      onChange={e => changeRunCadence(Number(e.target.value))}
+                    />
+                  </label>
+                  <ul className="gait-totals">
+                    {gaitTotals(runWalkSegments).map(t => (
+                      <li key={t.gait}>
+                        <strong>{GAIT_WORDS[t.gait]}</strong> {formatDuration(t.time)}
+                        {t.gait !== 'stop' && t.distance != null && ` · ${formatKm(t.distance)} km`}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+
               <table className="splits-table laps-table" role="tabpanel" onMouseLeave={() => setActiveLap(null)}>
                 <thead>
                   <tr>
-                    <th>{tableMode === 'km' ? 'km' : tableMode === 'laps' ? 'Lap' : 'Climb'}</th>
+                    <th>{tableMode === 'km' ? 'km' : tableMode === 'laps' ? 'Lap' : tableMode === 'gait' ? 'Type' : 'Climb'}</th>
                     {tableMode !== 'km' && <th>km</th>}
                     <th>Time</th><th>Pace /km</th>
+                    {tableMode === 'gait' && <th title="Average steps per minute">Steps/min</th>}
                     <th className={tableMode === 'climbs' ? 'col-emph' : undefined}>Avg HR</th>
                     {hasAltitude && <th title="Elevation change">Elev m</th>}
                     {tableMode === 'climbs' && <th title="Average grade">Grade</th>}
@@ -785,6 +843,9 @@ export function ActivityPage({ onDisconnected }: Props) {
                         {tableMode !== 'km' && <td>{km ?? '—'}</td>}
                         <td>{formatDuration(sg.time)}</td>
                         <td>{sg.distance != null && sg.distance >= 10 ? formatPace(sg.time / (sg.distance / 1000)) : '—'}</td>
+                        {tableMode === 'gait' && (
+                          <td>{(sg as GaitSegment).cadence != null ? Math.round((sg as GaitSegment).cadence!) : '—'}</td>
+                        )}
                         <td className={tableMode === 'climbs' ? 'col-emph' : undefined}>
                           {sg.avgHr != null ? Math.round(sg.avgHr) : '—'}
                         </td>
@@ -800,7 +861,9 @@ export function ActivityPage({ onDisconnected }: Props) {
                   ? `${watchStarts.length ? 'Laps from your watch' : 'Laps'}${userSplits.length ? `${watchStarts.length ? ' and' : ' from'} your splits` : ''}.`
                   : tableMode === 'climbs'
                     ? `Cut at the top and bottom of each climb or descent of ${climbThreshold} m or more.`
-                    : ''}
+                    : tableMode === 'gait'
+                      ? 'Worked out from your cadence. Changes shorter than 10 seconds are ignored.'
+                      : ''}
                 {' '}Point at a row to see it on the charts and map; click it to zoom the map to it. Elapsed time, including stops.
                 {tableMode === 'laps' && userSplits.length > 0 && (
                   <>
